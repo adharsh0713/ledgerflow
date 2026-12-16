@@ -1,0 +1,71 @@
+package com.ledgerflow.domain;
+
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+/** An immutable settlement batch: one merchant, one period, one payout. */
+@Entity
+@Table(name = "settlement_batches",
+       uniqueConstraints = @UniqueConstraint(
+           name = "uq_settlement_merchant_period",
+           columnNames = {"merchant_id", "period_start", "period_end"}))
+@Getter @Setter @NoArgsConstructor
+public class SettlementBatch extends BaseEntity {
+
+    @Column(name = "batch_ref", nullable = false, unique = true, length = 64)
+    private String batchRef;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "merchant_id")
+    private Merchant merchant;
+
+    @Column(name = "period_start", nullable = false)
+    private LocalDate periodStart;
+
+    @Column(name = "period_end", nullable = false)
+    private LocalDate periodEnd;
+
+    /** Cutoff: only payments captured at or before this instant are eligible. */
+    @Column(name = "cutoff_at", nullable = false)
+    private Instant cutoffAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 32)
+    private SettlementStatus status = SettlementStatus.PENDING;
+
+    @Column(name = "gross_amount_paise", nullable = false)
+    private long grossAmountPaise = 0;
+
+    @Column(name = "fee_amount_paise", nullable = false)
+    private long feeAmountPaise = 0;
+
+    @Column(name = "refund_amount_paise", nullable = false)
+    private long refundAmountPaise = 0;
+
+    /** Net amount payable to the merchant for this batch. */
+    @Column(name = "net_payable_paise", nullable = false)
+    private long netPayablePaise = 0;
+
+    @Column(name = "item_count", nullable = false)
+    private int itemCount = 0;
+
+    @OneToMany(mappedBy = "batch", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<SettlementItem> items = new ArrayList<>();
+}

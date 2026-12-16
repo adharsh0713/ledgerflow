@@ -1,0 +1,12 @@
+spring:
+  # No datasource url/driver here on purpose: the test class supplies the
+  # real container URL via @DynamicPropertySource (PostgreSQLContainer).
+  # Previously this file set a jdbc:tc: URL with the Testcontainers JDBC
+  # driver, which clashed with that override: Flyway received a plain
+  # jdbc:postgresql:// URL while the driver only accepts jdbc:tc: URLs,
+  # so every test failed with "Driver ... claims to not accept jdbcUrl".
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true

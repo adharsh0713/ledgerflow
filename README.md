@@ -48,7 +48,40 @@ Flyway migrations under `src/main/resources/db/migration/`:
 Migrations are append-only: schema changes land as new versions, never by
 editing V1–V3.
 
-## Status
+## The core idea
 
-Foundation landed: build, configuration, schema and health endpoint.
-The double-entry ledger core and payment lifecycle are next.
+1. A merchant takes a simulated payment: `CREATED → AUTHORIZED → CAPTURED`.
+2. Capture posts a **balanced double-entry journal entry** in the same DB
+   transaction: e.g. ₹100 captured → Dr Processor Receivable ₹100 /
+   Cr Merchant Payable ₹98 / Cr Fee Revenue ₹2 (2% fee).
+3. Settlement groups a merchant's captured payments into an immutable batch
+   and pays the net amount out.
+4. An external statement CSV is imported and reconciled deterministically:
+   exact matches auto-match; anything questionable becomes an exception for
+   a human operator — never silently assigned.
+5. Retries are safe: merchant-scoped **idempotency keys** with stored
+   responses mean a retried request can never double-post, and reusing a
+   key with a different body is a conflict.
+
+Refunds post reversing entries; posted journal rows are never mutated.
+Invalid lifecycle transitions (e.g. capture before authorize) are rejected.
+
+## API and demo access
+
+REST API under `/api/v1` (merchants, payments, settlements, reconciliation).
+Demo credentials (HTTP Basic, demo only): `operator/operator` (writes),
+`auditor/auditor` (read + resolve exceptions), `merchant/merchant`
+(read-only). Roles are enforced in the backend, never only in the UI.
+
+## Tests
+
+```bash
+# Unit tests (no Docker needed)
+mvn test -Dtest='!LedgerFlowIntegrationTest'
+
+# Integration tests against real Postgres (needs Docker)
+mvn test -Dtest=LedgerFlowIntegrationTest
+```
+
+Design notes live in `docs/` — start with `docs/ARCHITECTURE.md`,
+`docs/LEDGER_DESIGN.md` and `docs/TRANSACTION_LIFECYCLE.md`.

@@ -1,0 +1,23 @@
+# LedgerFlow local stack: PostgreSQL only. The app runs on the host via Maven.
+#   docker compose up -d        # start Postgres on localhost:5432
+#   mvn spring-boot:run         # start the API (needs Java 17 + Maven)
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ledgerflow-postgres
+    environment:
+      POSTGRES_DB: ledgerflow
+      POSTGRES_USER: ledgerflow
+      POSTGRES_PASSWORD: ledgerflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - ledgerflow-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledgerflow -d ledgerflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  ledgerflow-data:

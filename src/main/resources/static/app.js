@@ -196,7 +196,13 @@
       '</tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
-  /* ---------- merchant index (local, the API has no merchant list) ---------- */
+  /* ---------- merchant list: API first, localStorage only as a fallback cache ---------- */
+
+  // In-memory copy of the merchant list loaded from GET /api/v1/merchants.
+  // Null until the first successful load; while null, the localStorage cache
+  // (MERCHANTS_KEY) is the fallback, e.g. offline or against an older build
+  // that has no merchant list endpoint.
+  var apiMerchants = null;
 
   function loadMerchants() {
     try { return JSON.parse(localStorage.getItem(MERCHANTS_KEY) || '[]'); } catch (e) { return []; }
@@ -206,17 +212,41 @@
     localStorage.setItem(MERCHANTS_KEY, JSON.stringify(list));
   }
 
+  // Effective merchant list: the API-loaded list when available, otherwise
+  // the localStorage fallback cache.
+  function merchantList() {
+    return apiMerchants || loadMerchants();
+  }
+
+  // Loads the merchant list from GET /api/v1/merchants (one page of up to
+  // 100) and refreshes the localStorage cache. On failure the promise still
+  // resolves, with the fallback cache, so the console keeps working.
+  function fetchMerchants() {
+    return api('/merchants?page=0&size=100').then(function (page) {
+      var list = (page && page.content) || [];
+      apiMerchants = list;
+      saveMerchants(list);
+      return list;
+    }).catch(function () {
+      return merchantList();
+    });
+  }
+
   function addMerchantToIndex(m) {
+    var entry = { id: m.id, merchantCode: m.merchantCode, name: m.name };
+    if (apiMerchants && !apiMerchants.some(function (x) { return x.id === m.id; })) {
+      apiMerchants.unshift(entry);
+    }
     var list = loadMerchants();
     if (!list.some(function (x) { return x.id === m.id; })) {
-      list.unshift({ id: m.id, merchantCode: m.merchantCode, name: m.name });
+      list.unshift(entry);
       saveMerchants(list);
     }
-    return list;
+    return merchantList();
   }
 
   function merchantName(id) {
-    var found = loadMerchants().find(function (x) { return x.id === id; });
+    var found = merchantList().find(function (x) { return x.id === id; });
     return found ? found.name : shortId(id);
   }
 
@@ -225,7 +255,7 @@
   }
 
   function fillMerchantSelects() {
-    var list = loadMerchants();
+    var list = merchantList();
     if (currentUser() === 'merchant') {
       var assigned = assignedMerchantId();
       list = list.filter(function (m) { return m.id === assigned; });
@@ -243,7 +273,7 @@
     }
     var picker = document.getElementById('picker-merchant');
     if (picker) {
-      var all = loadMerchants();
+      var all = merchantList();
       picker.innerHTML = all.map(function (m) {
         return '<option value="' + esc(m.id) + '">' + esc(m.name) + ' (' + esc(m.merchantCode) + ')</option>';
       }).join('') || '<option value="">No merchants saved yet</option>';
@@ -358,6 +388,13 @@
     updateRoleBanner();
     buildTabs();
     fillMerchantSelects();
+    // Load the merchant list from the API; selects and the overview refresh
+    // from it once it arrives, and keep the localStorage cache until then.
+    fetchMerchants().then(function () {
+      fillMerchantSelects();
+      updateRoleBanner();
+      if (currentSection === 'overview') sectionLoaders.overview();
+    });
     refreshExceptionBadge();
     showSection(role.tabs[0].id);
   }
@@ -470,7 +507,7 @@
           statCard('Payments', payments.length, 'in total');
       } else {
         cards.innerHTML =
-          statCard('Merchants saved', loadMerchants().length, 'in this browser') +
+          statCard('Merchants', merchantList().length, apiMerchants ? 'loaded from the server' : 'from this browser\'s saved list') +
           statCard('Payments', payments.length, settled.length + ' captured or refunded') +
           statCard('Captured volume', rupees(captured), 'gross, all payments') +
           statCard('Merchant payable', rupees(payable), openTotal + ' open exceptions');
@@ -499,14 +536,20 @@
 
   sectionLoaders.merchants = function () {
     renderMerchantList();
+    // Refresh the list from the API; the cached list above renders first so
+    // the section is never blank while the request is in flight.
+    fetchMerchants().then(function () {
+      renderMerchantList();
+      fillMerchantSelects();
+    });
   };
 
   function renderMerchantList() {
-    var list = loadMerchants();
+    var list = merchantList();
     var box = document.getElementById('merchant-list');
     if (!box) return;
     if (!list.length) {
-      box.innerHTML = emptyState('No merchants saved', 'Create one with the form, or register one by ID.');
+      box.innerHTML = emptyState('No merchants yet', 'Create one with the form, or register one by ID.');
       return;
     }
     box.innerHTML = tableHtml(

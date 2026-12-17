@@ -46,7 +46,7 @@
       </div>
       <div id="merchant-picker" class="card space-bottom" hidden>
         <h3 class="title-2">Which merchant are you?</h3>
-        <p class="body-3 muted">The Merchant Portal shows one merchant only. Pick your merchant to open its dashboard. Merchants are saved in this browser when the operator creates them.</p>
+        <p class="body-3 muted">The Merchant Portal shows one merchant only. Pick your merchant to open its dashboard. The list comes from the server; if the server cannot be reached, the list saved in this browser is used instead.</p>
         <form id="merchant-picker-form" novalidate>
           <label class="field"><span class="field-label">Merchant</span>
             <select id="picker-merchant" required></select></label>
@@ -79,7 +79,7 @@
         </div>
         <div class="card write-only">
           <h3 class="title-2">Register a merchant you already have</h3>
-          <p class="body-3 muted">The API has no merchant list, so this console keeps its own list in your browser. Paste a merchant ID from an earlier session to add it back.</p>
+          <p class="body-3 muted">The merchant list comes from the server. If a merchant is missing from the list, paste its ID here to fetch it from the API and add it to the list saved in this browser.</p>
           <form id="merchant-by-id-form" novalidate>
             <label class="field"><span class="field-label">Merchant ID</span>
               <input id="m-by-id" type="text" placeholder="UUID" required></label>
@@ -87,7 +87,7 @@
           </form>
         </div>
       </div>
-      <h3 class="title-2 section-sub">Saved merchants</h3>
+      <h3 class="title-2 section-sub">Merchants</h3>
       <div id="merchant-list"></div>
       <div id="merchant-ledger-view"></div>
     </section>

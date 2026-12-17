@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — LedgerFlow Console</title>
+<meta name="description" content="Sign in to the LedgerFlow console as operator, auditor or merchant.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f6b4f'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' fill='white' text-anchor='middle'%3EL%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<div class="login-wrap">
+  <main class="login-card" id="main">
+    <p><a class="back-link" href="/">&larr; Back to the LedgerFlow home page</a></p>
+    <p class="login-eyebrow">LedgerFlow Console</p>
+    <h1 class="heading-3">Sign in to the console</h1>
+    <p class="body-3 muted">Use one of the demo logins. Operator can write, auditor is read only, merchant login opens one merchant portal.</p>
+    <form id="login-form" novalidate>
+      <label class="field">
+        <span class="field-label">Username</span>
+        <input id="login-user" type="text" autocomplete="username" placeholder="operator" required>
+      </label>
+      <label class="field">
+        <span class="field-label">Password</span>
+        <input id="login-pass" type="password" autocomplete="current-password" placeholder="operator" required>
+      </label>
+      <p id="login-error" class="error-text" role="alert" hidden></p>
+      <button class="btn btn-primary btn-block" type="submit" id="login-btn">Sign in</button>
+    </form>
+    <div class="demo-logins">
+      <p class="caption-2">Demo logins</p>
+      <button type="button" class="chip-btn" data-user="operator" data-pass="operator">operator / operator</button>
+      <button type="button" class="chip-btn" data-user="auditor" data-pass="auditor">auditor / auditor</button>
+      <button type="button" class="chip-btn" data-user="merchant" data-pass="merchant">merchant / merchant</button>
+    </div>
+  </main>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+statement_ref,payment_ref,amount_paise,currency,value_date
+STMT-2026-001,PAY-001,100.50,INR,2026-12-03
+STMT-2026-002,PAY-002,25000,INR,03-12-2026
+STMT-2026-001,PAY-003,50000,INR,2026-12-03

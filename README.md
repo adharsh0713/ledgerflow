@@ -3,6 +3,10 @@
 A simulated payment-processor settlement system in **Java 17 / Spring Boot 3**,
 backed by **PostgreSQL** with **Flyway** migrations.
 
+> **Public rollout in progress:** features are landing daily through issues
+> and pull requests. The design below describes the full core; check the
+> open issues for what is landing next.
+
 **What it is:** a transactionally correct financial ledger + deterministic
 merchant settlement + CSV reconciliation engine, using synthetic data.
 
@@ -69,7 +73,7 @@ Invalid lifecycle transitions (e.g. capture before authorize) are rejected.
 ## API and demo access
 
 REST API under `/api/v1` (merchants, payments, settlements, reconciliation).
-Demo credentials (HTTP Basic, demo only): `operator/operator` (writes),
+Demo credentials for local runs (HTTP Basic, demo only): `operator/operator` (writes),
 `auditor/auditor` (read + resolve exceptions), `merchant/merchant`
 (read-only). Roles are enforced in the backend, never only in the UI.
 

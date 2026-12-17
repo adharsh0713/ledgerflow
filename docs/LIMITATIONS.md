@@ -12,7 +12,10 @@
   per-merchant scoping before any multi-tenant use.
 - **Demo auth only.** In-memory users, HTTP Basic, demo passwords.
   Use a real identity provider in production.
-- **No frontend.** API-first; the demo is curl + `demo/demo.sh`.
+- **Console is a demo UI, not a full product.** A static role-based
+  console (`console.html` + `app.js`) is served by the app for merchants,
+  payments, ledger, settlements, reconciliation and exceptions. The
+  scripted demo walkthrough is still curl + `demo/demo.sh`.
 - **Reconciliation is single-file, single-currency, exact-reference
   matching.** No fuzzy matching; ambiguous records need a human.
 - **Unmatched-internal scan loads all captured payments** — fine for

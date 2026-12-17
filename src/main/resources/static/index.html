@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LedgerFlow — Merchant settlement and reconciliation</title>
+<meta name="description" content="LedgerFlow is a simulated settlement workspace for payment processors: merchants, payments, a balanced double entry ledger, settlements and deterministic reconciliation.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f6b4f'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' fill='white' text-anchor='middle'%3EL%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="landing-nav">
+  <div class="landing-nav-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">L</span>
+      <span class="brand-name">LedgerFlow</span>
+    </a>
+    <nav aria-label="Page">
+      <a class="nav-link" href="#how">How it works</a>
+      <a class="nav-link" href="#roles">Who it is for</a>
+      <a class="nav-link" href="#faq">FAQ</a>
+    </nav>
+    <a class="btn btn-primary" href="/login.html">Sign in</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="hero-inner">
+      <p class="hero-eyebrow">Merchant settlement and reconciliation</p>
+      <h1 class="heading-1 hero-heading">Settlement and reconciliation, finally in one place.</h1>
+      <p class="body-2 hero-sub">LedgerFlow is a workspace for payment processors. Add merchants, capture simulated payments, watch every rupee post to a balanced double entry ledger, settle what is owed, and reconcile bank statements without a spreadsheet.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary btn-lg" href="/login.html">Sign in to the console</a>
+        <a class="btn btn-secondary btn-lg" href="#how">See how it works</a>
+      </div>
+      <p class="caption-2 hero-proof">Balanced double entry ledger · Idempotent captures · Deterministic reconciliation · Fixed 2 percent fee</p>
+    </div>
+  </section>
+
+  <section class="tagline" aria-label="Core idea">
+    <p class="tagline-text" id="tagline-text">Every rupee accounted for, from capture to settlement.</p>
+  </section>
+
+  <section class="section" id="how">
+    <div class="section-inner">
+      <h2 class="heading-3">How it works</h2>
+      <p class="body-3 muted section-lead">Four steps carry a payment from first capture to a settled payout, and every step leaves a trace you can inspect.</p>
+      <ol class="steps">
+        <li class="step-card">
+          <p class="step-num mono">01</p>
+          <h3 class="title-2">Add a merchant</h3>
+          <p class="body-3">Create a merchant account with a code, a name and an email. The merchant is the account every payment, ledger entry and settlement belongs to.</p>
+        </li>
+        <li class="step-card">
+          <p class="step-num mono">02</p>
+          <h3 class="title-2">Capture payments</h3>
+          <p class="body-3">Create a payment, authorize it, then capture it. A capture posts a balanced journal entry at once: processor receivable on one side, merchant payable and fee revenue on the other.</p>
+        </li>
+        <li class="step-card">
+          <p class="step-num mono">03</p>
+          <h3 class="title-2">Settle what is owed</h3>
+          <p class="body-3">Build a settlement batch for a merchant and a period. It gathers every captured payment that is still waiting, works out the net payable after fees and refunds, and completes in one step.</p>
+        </li>
+        <li class="step-card">
+          <p class="step-num mono">04</p>
+          <h3 class="title-2">Reconcile the statement</h3>
+          <p class="body-3">Import a bank statement CSV. Rows match on reference, amount and currency within two days. Anything unclear becomes an exception to investigate, never a silent match.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section section-alt">
+    <div class="section-inner">
+      <h2 class="heading-3">What you can do here</h2>
+      <div class="feature-grid">
+        <article class="feature-card">
+          <h3 class="title-2">Merchants</h3>
+          <p class="body-3">Keep every merchant account in one list, with its payable balance and full ledger history a click away.</p>
+        </article>
+        <article class="feature-card">
+          <h3 class="title-2">Payments</h3>
+          <p class="body-3">Follow the full lifecycle: created, authorized, captured, refunded or voided. Replaying a request with the same idempotency key returns the original result instead of posting twice.</p>
+        </article>
+        <article class="feature-card">
+          <h3 class="title-2">Ledger</h3>
+          <p class="body-3">Every journal entry is balanced by construction and never edited after posting. Corrections happen through new entries, so history stays honest.</p>
+        </article>
+        <article class="feature-card">
+          <h3 class="title-2">Settlements</h3>
+          <p class="body-3">Deterministic batches with a clear item list, so you can see exactly which payments make up each payout.</p>
+        </article>
+        <article class="feature-card">
+          <h3 class="title-2">Reconciliation</h3>
+          <p class="body-3">Import a statement, get a matched count and an exception list. Reimporting the same file replays safely with no duplicates.</p>
+        </article>
+        <article class="feature-card">
+          <h3 class="title-2">Exceptions</h3>
+          <p class="body-3">Amount mismatches, unmatched statement rows and unmatched internal payments, each with a severity and a resolution trail.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="roles">
+    <div class="section-inner">
+      <h2 class="heading-3">Who it is for</h2>
+      <p class="body-3 muted section-lead">Everyone signs in through the same door, but each role opens a different workspace.</p>
+      <div class="role-grid">
+        <article class="role-card">
+          <h3 class="title-2">Operations</h3>
+          <p class="body-3">The full workspace. Create merchants, run payments through authorize and capture, build settlements, import statements and resolve exceptions.</p>
+          <p class="caption-2 mono">Sign in as operator</p>
+        </article>
+        <article class="role-card">
+          <h3 class="title-2">Auditor</h3>
+          <p class="body-3">A read only view of the same records: payments, ledger entries, settlements and exceptions, with nothing to change and nothing to approve.</p>
+          <p class="caption-2 mono">Sign in as auditor</p>
+        </article>
+        <article class="role-card">
+          <h3 class="title-2">Merchant Portal</h3>
+          <p class="body-3">One merchant, only their data. Captured and refunded amounts, net payable, their settlements and their own ledger statement.</p>
+          <p class="caption-2 mono">Sign in as merchant</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt">
+    <div class="section-inner">
+      <h2 class="heading-3">Try it with a demo login</h2>
+      <p class="body-3 muted section-lead">No signup. Pick a role and sign in.</p>
+      <div class="demo-grid">
+        <a class="demo-card" href="/login.html?user=operator">
+          <p class="title-2">Operator</p>
+          <p class="body-3 muted">Full workspace, can write.</p>
+          <p class="caption-2 mono">operator / operator</p>
+        </a>
+        <a class="demo-card" href="/login.html?user=auditor">
+          <p class="title-2">Auditor</p>
+          <p class="body-3 muted">Read only, everything visible.</p>
+          <p class="caption-2 mono">auditor / auditor</p>
+        </a>
+        <a class="demo-card" href="/login.html?user=merchant">
+          <p class="title-2">Merchant</p>
+          <p class="body-3 muted">One merchant portal, read only.</p>
+          <p class="caption-2 mono">merchant / merchant</p>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq">
+    <div class="section-inner faq-inner">
+      <h2 class="heading-3">Questions</h2>
+      <div class="faq-list">
+        <article class="faq-item">
+          <h3 class="title-2">Is this real money?</h3>
+          <p class="body-3">No. LedgerFlow is a simulator. All payments, merchants and statements are synthetic, and nothing here moves real money.</p>
+        </article>
+        <article class="faq-item">
+          <h3 class="title-2">How is the fee worked out?</h3>
+          <p class="body-3">A fixed 2 percent of every capture, rounded half up to the paise. A ₹1,000 capture carries a ₹20 fee and a ₹980 net payable.</p>
+        </article>
+        <article class="faq-item">
+          <h3 class="title-2">Why does the first request sometimes take a while?</h3>
+          <p class="body-3">When the app has been idle, the application and its database sleep. The first request wakes them, which can take half a minute or more. Later requests are fast.</p>
+        </article>
+        <article class="faq-item">
+          <h3 class="title-2">What happens if I send the same payment twice?</h3>
+          <p class="body-3">Sending the same idempotency key with the same request returns the original result. Sending it with a different request is rejected, so a payment can never post twice by accident.</p>
+        </article>
+        <article class="faq-item">
+          <h3 class="title-2">Can ledger entries be edited?</h3>
+          <p class="body-3">No. Posted entries are immutable. A correction is a new entry, which keeps the full history auditable.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="final-cta">
+    <div class="section-inner">
+      <h2 class="heading-3">Open the console</h2>
+      <p class="body-3 muted">Sign in as operator, auditor or merchant and see the workspace for that role.</p>
+      <a class="btn btn-primary btn-lg" href="/login.html">Sign in to the console</a>
+    </div>
+  </section>
+</main>
+
+<footer class="landing-foot">
+  <div class="section-inner">
+    <p class="caption-2 muted">LedgerFlow is a simulated settlement system built as a portfolio project. Money is held in integer paise, the fee is a fixed 2 percent, and all data is synthetic.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var el = document.getElementById('tagline-text');
+  if (!el) return;
+  var words = el.textContent.trim().split(/\s+/);
+  el.innerHTML = words.map(function (w) { return '<span class="tag-word">' + w + '</span>'; }).join(' ');
+  var spans = el.querySelectorAll('.tag-word');
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    spans.forEach(function (s) { s.classList.add('is-on'); });
+    return;
+  }
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) return;
+      spans.forEach(function (s, i) {
+        setTimeout(function () { s.classList.add('is-on'); }, i * 90);
+      });
+      io.disconnect();
+    });
+  }, { threshold: 0.4 });
+  io.observe(el);
+})();
+</script>
+</body>
+</html>

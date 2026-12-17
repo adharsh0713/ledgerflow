@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Console — LedgerFlow</title>
+<meta name="description" content="LedgerFlow console: merchants, payments, ledger, settlements, reconciliation and exceptions.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f6b4f'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' fill='white' text-anchor='middle'%3EL%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<div id="app">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <div>
+          <p class="brand-name">LedgerFlow</p>
+          <p class="caption-2 muted">Settlement and reconciliation console</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="role-badge" class="chip chip-green" hidden></span>
+        <span id="whoami" class="caption-2 muted"></span>
+        <button id="logout-btn" class="btn btn-ghost" type="button">Sign out</button>
+      </div>
+    </div>
+    <nav class="tabs" aria-label="Sections" id="tabs"></nav>
+  </header>
+
+  <main id="main" class="page">
+    <p id="role-banner" class="note-box" role="status" hidden></p>
+    <p id="global-error" class="error-box" role="alert" hidden></p>
+    <p id="global-note" class="note-box" role="status" hidden></p>
+
+    <!-- Overview -->
+    <section id="section-overview" class="panel-section">
+      <div class="section-head">
+        <h2 class="heading-5" id="overview-title">Overview</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="overview">Refresh</button>
+      </div>
+      <div id="merchant-picker" class="card space-bottom" hidden>
+        <h3 class="title-2">Which merchant are you?</h3>
+        <p class="body-3 muted">The Merchant Portal shows one merchant only. Pick your merchant to open its dashboard. Merchants are saved in this browser when the operator creates them.</p>
+        <form id="merchant-picker-form" novalidate>
+          <label class="field"><span class="field-label">Merchant</span>
+            <select id="picker-merchant" required></select></label>
+          <button class="btn btn-primary" type="submit">Open merchant dashboard</button>
+        </form>
+      </div>
+      <div id="overview-cards" class="stat-grid"></div>
+      <h3 class="title-2 section-sub" id="overview-recent-title">Recent payments</h3>
+      <div id="overview-recent"></div>
+    </section>
+
+    <!-- Merchants -->
+    <section id="section-merchants" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Merchants</h2>
+      </div>
+      <div class="grid-2">
+        <div class="card write-only">
+          <h3 class="title-2">Add a merchant</h3>
+          <form id="merchant-form" novalidate>
+            <label class="field"><span class="field-label">Merchant code</span>
+              <input id="m-code" type="text" placeholder="ACME-RETAIL" required></label>
+            <label class="field"><span class="field-label">Name</span>
+              <input id="m-name" type="text" placeholder="Acme Retail" required></label>
+            <label class="field"><span class="field-label">Email</span>
+              <input id="m-email" type="email" placeholder="ops@acme.example"></label>
+            <button class="btn btn-primary" type="submit" id="m-submit">Create merchant</button>
+          </form>
+          <p class="caption-2 muted space-top">The backend charges a fixed 2 percent fee on every capture, whatever is entered elsewhere.</p>
+        </div>
+        <div class="card write-only">
+          <h3 class="title-2">Register a merchant you already have</h3>
+          <p class="body-3 muted">The API has no merchant list, so this console keeps its own list in your browser. Paste a merchant ID from an earlier session to add it back.</p>
+          <form id="merchant-by-id-form" novalidate>
+            <label class="field"><span class="field-label">Merchant ID</span>
+              <input id="m-by-id" type="text" placeholder="UUID" required></label>
+            <button class="btn btn-secondary" type="submit">Add by ID</button>
+          </form>
+        </div>
+      </div>
+      <h3 class="title-2 section-sub">Saved merchants</h3>
+      <div id="merchant-list"></div>
+      <div id="merchant-ledger-view"></div>
+    </section>
+
+    <!-- Payments -->
+    <section id="section-payments" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5" id="payments-title">Payments</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="payments">Refresh</button>
+      </div>
+      <div class="card space-bottom write-only">
+        <h3 class="title-2">Create a payment</h3>
+        <form id="payment-form" novalidate>
+          <div class="form-row">
+            <label class="field"><span class="field-label">Merchant</span>
+              <select id="p-merchant" required></select></label>
+            <label class="field"><span class="field-label">Reference</span>
+              <input id="p-ref" type="text" placeholder="PAY-001" required></label>
+            <label class="field"><span class="field-label">Amount in rupees</span>
+              <input id="p-amount" type="number" min="1" step="0.01" placeholder="1000" required></label>
+          </div>
+          <button class="btn btn-primary" type="submit" id="p-submit">Create payment</button>
+        </form>
+      </div>
+      <div class="filter-row">
+        <label class="field field-inline"><span class="field-label">Status</span>
+          <select id="p-filter-status">
+            <option value="">All statuses</option>
+            <option>CREATED</option><option>AUTHORIZED</option><option>CAPTURED</option>
+            <option>PARTIALLY_REFUNDED</option><option>REFUNDED</option><option>VOIDED</option><option>FAILED</option>
+          </select></label>
+        <label class="field field-inline" id="p-filter-merchant-wrap"><span class="field-label">Merchant</span>
+          <select id="p-filter-merchant"><option value="">All merchants</option></select></label>
+      </div>
+      <div id="payment-list"></div>
+    </section>
+
+    <!-- Ledger -->
+    <section id="section-ledger" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5" id="ledger-title">Ledger</h2>
+      </div>
+      <div class="card space-bottom">
+        <label class="field"><span class="field-label">Merchant</span>
+          <select id="ledger-merchant"></select></label>
+        <button class="btn btn-primary" type="button" id="ledger-load">Load ledger</button>
+      </div>
+      <div id="ledger-view"></div>
+    </section>
+
+    <!-- Settlements -->
+    <section id="section-settlements" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Settlements</h2>
+      </div>
+      <div class="grid-2">
+        <div class="card write-only">
+          <h3 class="title-2">Build a settlement</h3>
+          <form id="settlement-form" novalidate>
+            <label class="field"><span class="field-label">Merchant</span>
+              <select id="s-merchant" required></select></label>
+            <label class="field"><span class="field-label">Period start</span>
+              <input id="s-start" type="date" required></label>
+            <label class="field"><span class="field-label">Period end</span>
+              <input id="s-end" type="date" required></label>
+            <button class="btn btn-primary" type="submit" id="s-submit">Build settlement</button>
+          </form>
+          <p class="caption-2 muted space-top">A settlement completes in the same step. It includes captured payments in the period that are not settled yet.</p>
+        </div>
+        <div class="card">
+          <h3 class="title-2">Look up a settlement</h3>
+          <form id="settlement-by-id-form" novalidate>
+            <label class="field"><span class="field-label">Settlement ID</span>
+              <input id="s-by-id" type="text" placeholder="UUID" required></label>
+            <button class="btn btn-secondary" type="submit">Look up</button>
+          </form>
+        </div>
+      </div>
+      <div id="settlement-view"></div>
+    </section>
+
+    <!-- Reconcile -->
+    <section id="section-reconcile" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Reconcile</h2>
+      </div>
+      <div class="grid-2">
+        <div class="card write-only">
+          <h3 class="title-2">Import a bank statement</h3>
+          <p class="body-3 muted">CSV with the header statement_ref, payment_ref, amount_paise, currency, value_date. Rows match on reference, amount and currency within two days. Anything unclear becomes an exception.</p>
+          <form id="import-form" novalidate>
+            <label class="field"><span class="field-label">Statement file</span>
+              <input id="import-file" type="file" accept=".csv,text/csv" required></label>
+            <button class="btn btn-primary" type="submit" id="import-submit">Import statement</button>
+          </form>
+          <button class="btn btn-ghost space-top" type="button" id="sample-csv-btn">Download a sample statement</button>
+        </div>
+        <div class="card">
+          <h3 class="title-2">Look up an import</h3>
+          <form id="import-by-id-form" novalidate>
+            <label class="field"><span class="field-label">Import ID</span>
+              <input id="import-by-id" type="text" placeholder="UUID" required></label>
+            <button class="btn btn-secondary" type="submit">Look up</button>
+          </form>
+        </div>
+      </div>
+      <div id="import-view"></div>
+    </section>
+
+    <!-- Exceptions -->
+    <section id="section-exceptions" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Exceptions</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="exceptions">Refresh</button>
+      </div>
+      <div class="filter-row">
+        <label class="field field-inline"><span class="field-label">Status</span>
+          <select id="exc-filter-status">
+            <option value="OPEN">Open</option>
+            <option value="RESOLVED">Resolved</option>
+            <option value="">All</option>
+          </select></label>
+      </div>
+      <div id="exception-list"></div>
+    </section>
+
+    <footer class="page-foot">
+      <p class="caption-2 muted">LedgerFlow is a simulated settlement system. All data is synthetic, money is held in integer paise, and the fee is a fixed 2 percent. Nothing here moves real money.</p>
+    </footer>
+  </main>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

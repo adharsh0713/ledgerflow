@@ -27,9 +27,6 @@ spring:
     validate-on-migrate: true
 
 ledgerflow:
-  currency: INR
-  fee:
-    percent: 2                    # 2% of captured amount, rounded half-up to the paise
   reconciliation:
     date-tolerance-days: 2        # statement value_date may differ by +/- 2 days
 

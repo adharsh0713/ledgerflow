@@ -11,6 +11,17 @@ package com.ledgerflow.domain;
  * Fee policy (see docs/ACCOUNTING_POLICY.md): 2% of the captured amount,
  * rounded half-up to the nearest paise, e.g. Rs 100.00 (10_000 paise) ->
  * fee Rs 2.00 (200 paise), merchant payable Rs 98.00 (9_800 paise).
+ *
+ * The 2% fee and the INR-only currency are frozen policy constants,
+ * deliberately NOT configuration knobs: they are used from JPA entities
+ * ({@code Payment.netPayablePaise}) and other static contexts that cannot
+ * receive an injected {@code @ConfigurationProperties} bean, so wiring
+ * them through application.yml would need a fragile static bridge whose
+ * value could silently differ between plain unit tests and the running
+ * app. application.yml therefore carries no {@code ledgerflow.fee.percent}
+ * or {@code ledgerflow.currency} key; changing the fee or currency means
+ * changing FEE_PERCENT / CURRENCY here (plus the matching DB check
+ * constraints and accounting docs).
  */
 public final class Money {
 

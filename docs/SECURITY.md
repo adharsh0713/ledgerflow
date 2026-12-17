@@ -5,9 +5,12 @@
   passwords: operator / auditor / merchant. **Demo credentials only** —
   in production use a real identity provider and secret management.
 - Roles enforced in the backend with `@PreAuthorize` on controllers:
-  writes are OPERATOR-only; exception resolution is OPERATOR or AUDITOR;
+  writes are OPERATOR-only, including exception resolution; the auditor is read-only;
   reads are any authenticated role. Permissions are never enforced only
-  by hiding UI elements (there is no UI that hides anything).
+  by hiding UI elements: the console does hide tabs and forms by role
+  (operator sees 7 tabs, auditor 6 read-only, merchant 4 plus a merchant
+  picker), but that hiding is presentation only — the backend
+  `@PreAuthorize` rules above are the enforcement point.
 - `MERCHANT_VIEWER` is read-only in v1. Per-merchant data scoping for
   that role (a viewer seeing only their own merchant) is a documented
   limitation, not implemented — see LIMITATIONS.md.

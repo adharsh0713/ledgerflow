@@ -65,7 +65,8 @@ public class ReconciliationController {
         return reconciliationService.listExceptions(status, PageRequest.of(page, size));
     }
 
-    @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR')")
+    /** Exception resolution is an operator write: the auditor role is read-only. */
+    @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/exceptions/{id}/resolve")
     public ReconciliationExceptionResponse resolve(@PathVariable UUID id,
             @Valid @RequestBody ResolveExceptionRequest req) {

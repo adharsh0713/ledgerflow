@@ -25,7 +25,7 @@ import java.util.List;
  *
  * Demo credentials (change in production, use a real identity provider):
  *   operator / operator   -> OPERATOR         (writes)
- *   auditor  / auditor    -> AUDITOR          (read-only + exception resolution)
+ *   auditor  / auditor    -> AUDITOR          (read-only)
  *   merchant / merchant   -> MERCHANT_VIEWER   (read-only)
  */
 @Configuration

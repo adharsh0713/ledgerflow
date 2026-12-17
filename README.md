@@ -74,7 +74,7 @@ Invalid lifecycle transitions (e.g. capture before authorize) are rejected.
 
 REST API under `/api/v1` (merchants, payments, settlements, reconciliation).
 Demo credentials for local runs (HTTP Basic, demo only): `operator/operator` (writes),
-`auditor/auditor` (read + resolve exceptions), `merchant/merchant`
+`auditor/auditor` (read-only), `merchant/merchant`
 (read-only). Roles are enforced in the backend, never only in the UI.
 
 ## Tests

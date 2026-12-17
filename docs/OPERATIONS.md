@@ -12,8 +12,10 @@ bash demo/demo.sh        # end-to-end demo
 | --- | --- | --- |
 | `DB_URL` | `jdbc:postgresql://localhost:5432/ledgerflow` | JDBC URL |
 | `DB_USER` / `DB_PASSWORD` | `ledgerflow` / `ledgerflow` | DB credentials |
-| `ledgerflow.fee.percent` | 2 | fee percent (code constant in `Money`) |
 | `ledgerflow.reconciliation.date-tolerance-days` | 2 | matching date tolerance |
+
+Note: there is no fee or currency configuration knob. The 2% fee and
+INR-only currency are frozen constants in `Money`.
 
 ## Health & verification
 - Flyway migrates on startup; a failed migration stops the app (fail fast).

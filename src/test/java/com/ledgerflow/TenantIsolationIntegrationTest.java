@@ -1,0 +1,348 @@
+package com.ledgerflow;
+
+import com.ledgerflow.domain.AppUser;
+import com.ledgerflow.domain.Tenant;
+import com.ledgerflow.domain.TenantMembership;
+import com.ledgerflow.dto.Dtos.CreateMerchantRequest;
+import com.ledgerflow.dto.Dtos.CreatePaymentRequest;
+import com.ledgerflow.dto.Dtos.PaymentActionRequest;
+import com.ledgerflow.dto.Dtos.PaymentResponse;
+import com.ledgerflow.exception.ApiException;
+import com.ledgerflow.repository.AppUserRepository;
+import com.ledgerflow.repository.PasswordResetTokenRepository;
+import com.ledgerflow.repository.TenantMembershipRepository;
+import com.ledgerflow.repository.TenantRepository;
+import com.ledgerflow.repository.UserSessionRepository;
+import com.ledgerflow.security.LedgerFlowPrincipal;
+import com.ledgerflow.security.TenantContextHolder;
+import com.ledgerflow.service.AuthService;
+import com.ledgerflow.service.IdempotencyService;
+import com.ledgerflow.service.MerchantService;
+import com.ledgerflow.service.PaymentService;
+import com.ledgerflow.service.ReportingService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Tenant isolation, authentication, membership, merchant-scope and audit
+ * tests against REAL PostgreSQL via Testcontainers (SAAS §16).
+ *
+ * <p>Requires Docker. Run: {@code mvn test -Dtest=TenantIsolationIntegrationTest}
+ * <p>NOT executed in the sandbox (no Docker there): authored in Phase 1,
+ * execution deferred to the user's Windows Docker machine or CI (Phase 6).
+ * Never treat these tests as passing until they have actually run.
+ */
+@Testcontainers
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class TenantIsolationIntegrationTest {
+
+    @Container
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
+        .withDatabaseName("ledgerflow")
+        .withUsername("ledgerflow")
+        .withPassword("ledgerflow");
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
+    }
+
+    @Autowired MockMvc mockMvc;
+    @Autowired MerchantService merchantService;
+    @Autowired PaymentService paymentService;
+    @Autowired AuthService authService;
+    @Autowired ReportingService reportingService;
+    @Autowired com.ledgerflow.service.TenantAdminService adminService;
+    @Autowired TenantRepository tenantRepository;
+    @Autowired TenantMembershipRepository membershipRepository;
+    @Autowired AppUserRepository userRepository;
+    @Autowired UserSessionRepository sessionRepository;
+    @Autowired PasswordResetTokenRepository resetTokenRepository;
+    @Autowired PasswordEncoder passwordEncoder;
+    @Autowired JdbcTemplate jdbc;
+
+    @AfterEach
+    void clearContext() {
+        SecurityContextHolder.clearContext();
+        TenantContextHolder.clear();
+    }
+
+    // ------------------------------------------------------------ helpers
+    private LedgerFlowPrincipal principal(UUID userId, UUID tenantId, String role) {
+        return LedgerFlowPrincipal.forUser(userId, "u-" + userId.toString().substring(0, 8),
+            "u@example.com", "U", "hash", true, List.of(),
+            List.of(new LedgerFlowPrincipal.MembershipView(tenantId, "t", "T", role, "ACTIVE")));
+    }
+
+    private void authenticate(UUID userId, UUID tenantId, String role) {
+        LedgerFlowPrincipal p = principal(userId, tenantId, role);
+        SecurityContextHolder.getContext().setAuthentication(
+            new UsernamePasswordAuthenticationToken(p, null, p.getAuthorities()));
+        TenantContextHolder.set(tenantId);
+    }
+
+    private UUID createTenant(String slug) {
+        Tenant t = new Tenant();
+        t.setSlug(slug);
+        t.setName(slug);
+        t.setStatus("ACTIVE");
+        return tenantRepository.save(t).getId();
+    }
+
+    private UUID createUserInTenant(UUID tenantId, String role) {
+        AppUser u = new AppUser();
+        u.setUsername("user-" + UUID.randomUUID().toString().substring(0, 8));
+        u.setEmail(u.getUsername() + "@example.com");
+        u.setPasswordHash(passwordEncoder.encode("password-123"));
+        u = userRepository.save(u);
+        TenantMembership m = new TenantMembership();
+        m.setTenantId(tenantId);
+        m.setUserId(u.getId());
+        m.setRole(role);
+        m.setStatus("ACTIVE");
+        membershipRepository.save(m);
+        return u.getId();
+    }
+
+    private UUID merchantIn(UUID tenantId, UUID userId, String role) {
+        authenticate(userId, tenantId, role);
+        return merchantService.create(new CreateMerchantRequest(
+            "M-" + UUID.randomUUID().toString().substring(0, 8), "Merchant", null)).id();
+    }
+
+    private PaymentResponse capturedPayment(UUID tenantId, UUID userId, String role,
+                                            UUID merchantId, String ref) {
+        authenticate(userId, tenantId, role);
+        PaymentResponse p = paymentService.createPayment(
+            new CreatePaymentRequest(merchantId, ref, 10_000, "INR"), "k-" + ref);
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "ka-" + ref);
+        return paymentService.capture(p.id(), new PaymentActionRequest(null, false), "kc-" + ref);
+    }
+
+    // --------------------------------------------------------- DEMO-016/017
+    @Test
+    void tenantACannotReadTenantBRecords() {
+        UUID tenantA = TenantContextHolder.DEFAULT_TENANT_ID;
+        UUID tenantB = createTenant("tenant-b");
+        UUID managerA = createUserInTenant(tenantA, "OPERATIONS_MANAGER");
+        UUID managerB = createUserInTenant(tenantB, "OPERATIONS_MANAGER");
+        UUID merchantB = merchantIn(tenantB, managerB, "OPERATIONS_MANAGER");
+        PaymentResponse paymentB = capturedPayment(
+            tenantB, managerB, "OPERATIONS_MANAGER", merchantB, "PAY-B-1");
+
+        authenticate(managerA, tenantA, "OPERATIONS_MANAGER");
+        ApiException ex = assertThrows(ApiException.class,
+            () -> paymentService.getPayment(paymentB.id()));
+        assertEquals(404, ex.getStatus().value());
+        // Listing in A never contains B's payments either.
+        var page = paymentService.listPayments(null, null,
+            org.springframework.data.domain.PageRequest.of(0, 50));
+        assertTrue(page.content().stream().noneMatch(p -> p.id().equals(paymentB.id())));
+    }
+
+    @Test
+    void compositeForeignKeyRejectsCrossTenantPayment() {
+        UUID tenantA = TenantContextHolder.DEFAULT_TENANT_ID;
+        UUID tenantB = createTenant("tenant-b2");
+        UUID managerB = createUserInTenant(tenantB, "OPERATIONS_MANAGER");
+        UUID merchantB = merchantIn(tenantB, managerB, "OPERATIONS_MANAGER");
+        // Raw insert: a payment row in tenant A referencing tenant B's merchant.
+        assertThrows(Exception.class, () -> jdbc.update(
+            "INSERT INTO payments (id, created_at, updated_at, tenant_id, merchant_id,"
+                + " merchant_reference, amount_paise, currency, status, captured_paise,"
+                + " refunded_paise, fee_paise, version)"
+                + " VALUES (gen_random_uuid(), now(), now(), ?, ?, 'X-REF', 1000, 'INR',"
+                + " 'CREATED', 0, 0, 0, 0)",
+            tenantA, merchantB));
+    }
+
+    @Test
+    void missingTenantContextReturnsNoRows() {
+        UUID tenantA = TenantContextHolder.DEFAULT_TENANT_ID;
+        UUID managerA = createUserInTenant(tenantA, "OPERATIONS_MANAGER");
+        UUID merchantA = merchantIn(tenantA, managerA, "OPERATIONS_MANAGER");
+        capturedPayment(tenantA, managerA, "OPERATIONS_MANAGER", merchantA, "PAY-CTX-1");
+        // Explicit no-tenant context: RLS must return zero rows (fail closed).
+        TenantContextHolder.setNoTenant();
+        Integer count = jdbc.queryForObject(
+            "SELECT count(*) FROM payments", Integer.class);
+        assertEquals(0, count);
+        // And back to tenant A on the (possibly reused) pooled connection.
+        TenantContextHolder.set(tenantA);
+        Integer countA = jdbc.queryForObject(
+            "SELECT count(*) FROM payments WHERE tenant_id = ?", Integer.class, tenantA);
+        assertTrue(countA >= 1);
+    }
+
+    @Test
+    void pooledConnectionReuseDoesNotLeakTenantContext() {
+        UUID tenantA = TenantContextHolder.DEFAULT_TENANT_ID;
+        UUID tenantB = createTenant("tenant-b3");
+        UUID managerA = createUserInTenant(tenantA, "OPERATIONS_MANAGER");
+        UUID managerB = createUserInTenant(tenantB, "OPERATIONS_MANAGER");
+        UUID merchantA = merchantIn(tenantA, managerA, "OPERATIONS_MANAGER");
+        UUID merchantB = merchantIn(tenantB, managerB, "OPERATIONS_MANAGER");
+        capturedPayment(tenantA, managerA, "OPERATIONS_MANAGER", merchantA, "PAY-POOL-A");
+        capturedPayment(tenantB, managerB, "OPERATIONS_MANAGER", merchantB, "PAY-POOL-B");
+        // Same JdbcTemplate (same pool) under tenant A sees only A's rows.
+        TenantContextHolder.set(tenantA);
+        List<String> refsA = jdbc.queryForList(
+            "SELECT merchant_reference FROM payments", String.class);
+        assertTrue(refsA.contains("PAY-POOL-A"));
+        assertTrue(refsA.stream().noneMatch(r -> r.equals("PAY-POOL-B")));
+        // Switch to B on the pool: only B's rows.
+        TenantContextHolder.set(tenantB);
+        List<String> refsB = jdbc.queryForList(
+            "SELECT merchant_reference FROM payments", String.class);
+        assertTrue(refsB.contains("PAY-POOL-B"));
+        assertTrue(refsB.stream().noneMatch(r -> r.equals("PAY-POOL-A")));
+    }
+
+    // ------------------------------------------------------- merchant scope
+    @Test
+    void merchantViewerCannotReadUnassignedMerchant() {
+        UUID tenantA = TenantContextHolder.DEFAULT_TENANT_ID;
+        UUID managerA = createUserInTenant(tenantA, "OPERATIONS_MANAGER");
+        UUID merchantA = merchantIn(tenantA, managerA, "OPERATIONS_MANAGER");
+        UUID merchantOther = merchantIn(tenantA, managerA, "OPERATIONS_MANAGER");
+        PaymentResponse paymentOther = capturedPayment(
+            tenantA, managerA, "OPERATIONS_MANAGER", merchantOther, "PAY-SCOPE-1");
+        UUID viewerId = createUserInTenant(tenantA, "MERCHANT_VIEWER");
+        // Assign the viewer to merchantA only (direct access row).
+        TenantMembership viewerMembership = membershipRepository
+            .findByTenantIdAndUserId(tenantA, viewerId).orElseThrow();
+        jdbc.update("INSERT INTO merchant_user_access (id, created_at, updated_at,"
+                + " tenant_id, membership_id, merchant_id) VALUES"
+                + " (gen_random_uuid(), now(), now(), ?, ?, ?)",
+            tenantA, viewerMembership.getId(), merchantA);
+        authenticate(viewerId, tenantA, "MERCHANT_VIEWER");
+        ApiException ex = assertThrows(ApiException.class,
+            () -> paymentService.getPayment(paymentOther.id()));
+        assertEquals(404, ex.getStatus().value());
+        var page = paymentService.listPayments(null, null,
+            org.springframework.data.domain.PageRequest.of(0, 50));
+        assertTrue(page.content().stream()
+            .noneMatch(p -> p.merchantId().equals(merchantOther)));
+    }
+
+    // ------------------------------------------------------------- auth
+    @Test
+    void validLoginCreatesCookieSessionInvalidLoginIs401() throws Exception {
+        MvcResult ok = mockMvc.perform(post("/api/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"emailOrUsername\":\"operator\",\"password\":\"operator\"}"))
+            .andExpect(status().isOk())
+            .andExpect(cookie().exists("LF_SESSION"))
+            .andReturn();
+        String cookie = ok.getResponse().getHeader("Set-Cookie");
+        String sessionCookie = cookie.split(";", 2)[0];
+        String csrf = com.jayway.jsonpath.JsonPath.read(
+            ok.getResponse().getContentAsString(), "$.csrfToken");
+
+        mockMvc.perform(get("/api/v1/me").header("Cookie", sessionCookie))
+            .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"emailOrUsername\":\"operator\",\"password\":\"wrong\"}"))
+            .andExpect(status().isUnauthorized());
+
+        // Logout revokes: the same cookie no longer authenticates.
+        mockMvc.perform(post("/api/v1/auth/logout")
+                .header("Cookie", sessionCookie)
+                .header("X-CSRF-Token", csrf))
+            .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/me").header("Cookie", sessionCookie))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void resetTokenIsSingleUseAndExpires() {
+        AppUser user = new AppUser();
+        user.setUsername("reset-user");
+        user.setEmail("reset@example.com");
+        user.setPasswordHash(passwordEncoder.encode("old-password"));
+        user = userRepository.save(user);
+        com.ledgerflow.domain.PasswordResetToken token =
+            new com.ledgerflow.domain.PasswordResetToken();
+        token.setUserId(user.getId());
+        token.setTokenHash(IdempotencyService.sha256Hex("raw-reset-token"));
+        token.setExpiresAt(Instant.now().plusSeconds(3600));
+        resetTokenRepository.save(token);
+
+        authService.resetPassword("raw-reset-token", "new-password-123");
+        assertThrows(ApiException.class,
+            () -> authService.resetPassword("raw-reset-token", "another-password"));
+        // Reset revoked all sessions: none remain usable.
+        assertTrue(sessionRepository.findByUserIdAndRevokedFalse(user.getId()).isEmpty());
+
+        com.ledgerflow.domain.PasswordResetToken expired =
+            new com.ledgerflow.domain.PasswordResetToken();
+        expired.setUserId(user.getId());
+        expired.setTokenHash(IdempotencyService.sha256Hex("expired-token"));
+        expired.setExpiresAt(Instant.now().minusSeconds(60));
+        resetTokenRepository.save(expired);
+        assertThrows(ApiException.class,
+            () -> authService.resetPassword("expired-token", "new-password-123"));
+    }
+
+    // -------------------------------------------------------------- audit
+    @Test
+    void auditRowsAreImmutable() {
+        UUID tenantA = TenantContextHolder.DEFAULT_TENANT_ID;
+        UUID managerA = createUserInTenant(tenantA, "OPERATIONS_MANAGER");
+        merchantIn(tenantA, managerA, "OPERATIONS_MANAGER");
+        UUID auditId = jdbc.queryForObject(
+            "SELECT id FROM audit_logs WHERE action = 'MERCHANT_CREATED' LIMIT 1", UUID.class);
+        assertThrows(Exception.class, () -> jdbc.update(
+            "UPDATE audit_logs SET details = 'tampered' WHERE id = ?", auditId));
+        assertThrows(Exception.class, () -> jdbc.update(
+            "DELETE FROM audit_logs WHERE id = ?", auditId));
+    }
+
+    @Test
+    void roleChangeIsAudited() {
+        UUID tenantA = TenantContextHolder.DEFAULT_TENANT_ID;
+        UUID owner = createUserInTenant(tenantA, "TENANT_OWNER");
+        UUID target = createUserInTenant(tenantA, "OPERATIONS_OPERATOR");
+        authenticate(owner, tenantA, "TENANT_OWNER");
+        TenantMembership targetMembership = membershipRepository
+            .findByTenantIdAndUserId(tenantA, target).orElseThrow();
+        adminService.updateMember(tenantA, targetMembership.getId(), "AUDITOR", "ACTIVE");
+        var events = reportingService.auditEvents(tenantA, "MEMBER_ROLE_CHANGED",
+            org.springframework.data.domain.PageRequest.of(0, 50));
+        assertTrue(events.content().stream()
+            .anyMatch(e -> "MEMBER_ROLE_CHANGED".equals(e.action())));
+    }
+}

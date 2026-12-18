@@ -10,9 +10,12 @@ import com.ledgerflow.dto.Dtos.JournalEntryResponse;
 import com.ledgerflow.dto.Dtos.LedgerLineResponse;
 import com.ledgerflow.dto.Dtos.MerchantLedgerResponse;
 import com.ledgerflow.exception.ApiException;
+import com.ledgerflow.domain.FinancialAdjustment;
 import com.ledgerflow.repository.JournalEntryRepository;
 import com.ledgerflow.repository.LedgerAccountRepository;
 import com.ledgerflow.repository.PaymentRepository;
+import com.ledgerflow.security.MerchantScopeService;
+import com.ledgerflow.security.TenantContextHolder;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,18 +36,27 @@ public class LedgerService {
     private final JournalEntryRepository journalEntryRepository;
     private final LedgerAccountRepository accountRepository;
     private final PaymentRepository paymentRepository;
+    private final MerchantScopeService merchantScopeService;
 
     public LedgerService(JournalEntryRepository journalEntryRepository,
                          LedgerAccountRepository accountRepository,
-                         PaymentRepository paymentRepository) {
+                         PaymentRepository paymentRepository,
+                         MerchantScopeService merchantScopeService) {
         this.journalEntryRepository = journalEntryRepository;
         this.accountRepository = accountRepository;
         this.paymentRepository = paymentRepository;
+        this.merchantScopeService = merchantScopeService;
     }
 
+    /** Chart of accounts is per tenant (V4). */
     public LedgerAccount account(String code) {
-        return accountRepository.findByCode(code)
+        return accountRepository.findByTenantIdAndCode(TenantContextHolder.get(), code)
             .orElseThrow(() -> ApiException.notFound("Ledger account " + code));
+    }
+
+    private void stampTenant(JournalEntry entry) {
+        entry.setTenantId(TenantContextHolder.get());
+        entry.getLines().forEach(l -> l.setTenantId(TenantContextHolder.get()));
     }
 
     private String nextEntryRef() {
@@ -76,6 +88,7 @@ public class LedgerService {
         entry.setDescription(description);
         lines.forEach(l -> l.setEntry(entry));
         entry.setLines(lines);
+        stampTenant(entry);
         if (!entry.isBalanced()) {
             throw new IllegalStateException("Refusing to post unbalanced journal entry: debits "
                 + entry.totalDebits() + " != credits " + entry.totalCredits());
@@ -101,6 +114,7 @@ public class LedgerService {
             line(entry, receivable, captured, 0, "Processor receivable"),
             line(entry, payable, 0, net, "Merchant payable"),
             line(entry, feeRevenue, 0, fee, "Fee revenue 2%")));
+        stampTenant(entry);
         if (!entry.isBalanced()) throw new IllegalStateException("Capture entry unbalanced");
         return journalEntryRepository.save(entry);
     }
@@ -124,6 +138,7 @@ public class LedgerService {
         }
         lines.add(line(entry, receivable, 0, refundPaise, "Processor receivable reduced"));
         entry.setLines(lines);
+        stampTenant(entry);
         if (!entry.isBalanced()) throw new IllegalStateException("Refund entry unbalanced");
         return journalEntryRepository.save(entry);
     }
@@ -141,6 +156,7 @@ public class LedgerService {
         entry.setLines(List.of(
             line(entry, payable, batch.getNetPayablePaise(), 0, "Merchant payable settled"),
             line(entry, clearing, 0, batch.getNetPayablePaise(), "Settlement clearing")));
+        stampTenant(entry);
         if (!entry.isBalanced()) throw new IllegalStateException("Settlement entry unbalanced");
         return journalEntryRepository.save(entry);
     }
@@ -159,8 +175,39 @@ public class LedgerService {
                            "Reversal: " + l.getDescription()))
             .toList();
         reversal.setLines(lines);
+        stampTenant(reversal);
         if (!reversal.isBalanced()) throw new IllegalStateException("Reversal entry unbalanced");
         return journalEntryRepository.save(reversal);
+    }
+
+    /**
+     * Approved manual adjustment (SAAS §5.5): a new balanced entry, never
+     * an edit. CREDIT_MERCHANT increases what the merchant is owed
+     * (Dr Processor Receivable / Cr Merchant Payable); DEBIT_MERCHANT is
+     * the reverse. The entry carries the adjustment's tenant.
+     */
+    @Transactional
+    public JournalEntry postAdjustment(FinancialAdjustment adjustment) {
+        LedgerAccount receivable = account(LedgerAccount.PROCESSOR_RECEIVABLE);
+        LedgerAccount payable = account(LedgerAccount.MERCHANT_PAYABLE);
+        JournalEntry entry = new JournalEntry();
+        entry.setEntryRef(nextEntryRef());
+        entry.setBusinessType("ADJUSTMENT");
+        entry.setBusinessRef(adjustment.getId().toString());
+        entry.setDescription("Adjustment: " + adjustment.getReason());
+        long amount = adjustment.getAmountPaise();
+        if ("CREDIT_MERCHANT".equals(adjustment.getDirection())) {
+            entry.setLines(List.of(
+                line(entry, receivable, amount, 0, "Processor receivable"),
+                line(entry, payable, 0, amount, "Merchant payable increased")));
+        } else {
+            entry.setLines(List.of(
+                line(entry, payable, amount, 0, "Merchant payable reduced"),
+                line(entry, receivable, 0, amount, "Processor receivable reduced")));
+        }
+        stampTenant(entry);
+        if (!entry.isBalanced()) throw new IllegalStateException("Adjustment entry unbalanced");
+        return journalEntryRepository.save(entry);
     }
 
     /** Independent verification: every entry in the DB must balance. */
@@ -173,11 +220,13 @@ public class LedgerService {
      *  derived only from that merchant's payments' journal entries. */
     @Transactional(readOnly = true)
     public MerchantLedgerResponse merchantLedger(UUID merchantId) {
+        java.util.UUID tenantId = TenantContextHolder.get();
+        merchantScopeService.requireMerchantAccess(tenantId, merchantId);
         List<Payment> payments = paymentRepository
-            .findByMerchantId(merchantId, PageRequest.of(0, 1000)).getContent();
+            .findByTenantIdAndMerchantId(tenantId, merchantId, PageRequest.of(0, 1000)).getContent();
         List<String> refs = payments.stream().map(p -> p.getId().toString()).toList();
         List<JournalEntry> entries = refs.isEmpty() ? List.of()
-            : journalEntryRepository.findByBusinessRefInOrderByPostedAtAsc(refs);
+            : journalEntryRepository.findByTenantIdAndBusinessRefInOrderByPostedAtAsc(tenantId, refs);
         long balance = entries.stream()
             .flatMap(e -> e.getLines().stream())
             .filter(l -> LedgerAccount.MERCHANT_PAYABLE.equals(l.getAccount().getCode()))

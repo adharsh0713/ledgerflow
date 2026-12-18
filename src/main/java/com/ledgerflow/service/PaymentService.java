@@ -13,8 +13,15 @@ import com.ledgerflow.dto.Dtos.PageResponse;
 import com.ledgerflow.dto.Dtos.PaymentActionRequest;
 import com.ledgerflow.dto.Dtos.PaymentResponse;
 import com.ledgerflow.exception.ApiException;
+import com.ledgerflow.domain.RefundApproval;
 import com.ledgerflow.repository.PaymentAttemptRepository;
 import com.ledgerflow.repository.PaymentRepository;
+import com.ledgerflow.repository.RefundApprovalRepository;
+import com.ledgerflow.security.AuthorizationService;
+import com.ledgerflow.security.MerchantScopeService;
+import com.ledgerflow.security.Permissions;
+import com.ledgerflow.security.TenantContextHolder;
+import com.ledgerflow.security.TenantContextResolver;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -44,6 +51,10 @@ public class PaymentService {
     private final IdempotencyService idempotencyService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final TenantContextResolver resolver;
+    private final AuthorizationService authz;
+    private final MerchantScopeService scope;
+    private final RefundApprovalRepository refundApprovalRepository;
 
     public PaymentService(PaymentRepository paymentRepository,
                           PaymentAttemptRepository attemptRepository,
@@ -51,7 +62,11 @@ public class PaymentService {
                           LedgerService ledgerService,
                           IdempotencyService idempotencyService,
                           AuditService auditService,
-                          ObjectMapper objectMapper) {
+                          ObjectMapper objectMapper,
+                          TenantContextResolver resolver,
+                          AuthorizationService authz,
+                          MerchantScopeService scope,
+                          RefundApprovalRepository refundApprovalRepository) {
         this.paymentRepository = paymentRepository;
         this.attemptRepository = attemptRepository;
         this.merchantService = merchantService;
@@ -59,11 +74,22 @@ public class PaymentService {
         this.idempotencyService = idempotencyService;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
+        this.resolver = resolver;
+        this.authz = authz;
+        this.scope = scope;
+        this.refundApprovalRepository = refundApprovalRepository;
+    }
+
+    private UUID tenantId() {
+        return resolver.resolveTenantId();
     }
 
     // ------------------------------------------------------------ create
     @Transactional
     public PaymentResponse createPayment(CreatePaymentRequest req, String idempotencyKey) {
+        UUID tenantId = tenantId();
+        authz.requireWrite(tenantId, Permissions.PAYMENTS_CREATE);
+        scope.requireMerchantAccess(tenantId, req.merchantId());
         String body = req.merchantId() + "|" + req.merchantReference() + "|" + req.amountPaise();
         String hash = IdempotencyService.sha256Hex(body);
         Optional<PaymentResponse> replay = idempotencyService.replay(
@@ -77,10 +103,11 @@ public class PaymentService {
         if (!"ACTIVE".equals(merchant.getStatus())) {
             throw ApiException.unprocessable("Merchant is not ACTIVE: " + merchant.getMerchantCode());
         }
-        if (paymentRepository.existsByMerchantIdAndMerchantReference(req.merchantId(), req.merchantReference())) {
+        if (paymentRepository.existsByTenantIdAndMerchantIdAndMerchantReference(tenantId, req.merchantId(), req.merchantReference())) {
             throw ApiException.conflict("Payment reference already exists for this merchant: " + req.merchantReference());
         }
         Payment payment = new Payment();
+        payment.setTenantId(tenantId);
         payment.setMerchant(merchant);
         payment.setMerchantReference(req.merchantReference());
         payment.setAmountPaise(req.amountPaise());
@@ -104,16 +131,43 @@ public class PaymentService {
     // ------------------------------------------------------------ read
     @Transactional(readOnly = true)
     public PaymentResponse getPayment(UUID id) {
-        return toResponse(findOrThrow(id));
+        UUID tenantId = tenantId();
+        authz.requirePermission(tenantId, Permissions.PAYMENTS_READ);
+        Payment payment = findOrThrow(id);
+        scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
+        return toResponse(payment);
     }
 
     @Transactional(readOnly = true)
     public PageResponse<PaymentResponse> listPayments(UUID merchantId, PaymentStatus status, Pageable pageable) {
-        Page<Payment> page = merchantId != null
-            ? paymentRepository.findByMerchantId(merchantId, pageable)
-            : status != null
-                ? paymentRepository.findByStatus(status, pageable)
-                : paymentRepository.findAll(pageable);
+        UUID tenantId = tenantId();
+        authz.requirePermission(tenantId, Permissions.PAYMENTS_READ);
+        java.util.Set<UUID> allowed = scope.assignedMerchantIds(tenantId);
+        if (merchantId != null) scope.requireMerchantAccess(tenantId, merchantId);
+        Page<Payment> page;
+        if (allowed != null) {
+            // Merchant viewer (or merchant-scoped API credential): only
+            // assigned merchants, even when no merchant filter was passed.
+            if (allowed.isEmpty()) {
+                page = Page.empty(pageable);
+            } else if (merchantId != null) {
+                page = status != null
+                    ? paymentRepository.findByTenantIdAndMerchantIdAndStatus(tenantId, merchantId, status, pageable)
+                    : paymentRepository.findByTenantIdAndMerchantId(tenantId, merchantId, pageable);
+            } else if (status != null) {
+                page = paymentRepository.findByTenantIdAndMerchantIdInAndStatus(tenantId, allowed, status, pageable);
+            } else {
+                page = paymentRepository.findByTenantIdAndMerchantIdIn(tenantId, allowed, pageable);
+            }
+        } else if (merchantId != null) {
+            page = status != null
+                ? paymentRepository.findByTenantIdAndMerchantIdAndStatus(tenantId, merchantId, status, pageable)
+                : paymentRepository.findByTenantIdAndMerchantId(tenantId, merchantId, pageable);
+        } else if (status != null) {
+            page = paymentRepository.findByTenantIdAndStatus(tenantId, status, pageable);
+        } else {
+            page = paymentRepository.findByTenantId(tenantId, pageable);
+        }
         return new PageResponse<>(page.map(PaymentService::toResponse).getContent(),
             page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
     }
@@ -121,12 +175,15 @@ public class PaymentService {
     // ------------------------------------------------------------ authorize
     @Transactional
     public PaymentResponse authorize(UUID id, PaymentActionRequest req, String idempotencyKey) {
+        UUID tenantId = tenantId();
+        authz.requireWrite(tenantId, Permissions.PAYMENTS_AUTHORIZE);
         String hash = IdempotencyService.sha256Hex("AUTHORIZE|" + id + "|" + (req == null ? "" : req.amountPaise()));
         Optional<PaymentResponse> replay = idempotencyService.replay(
             idempotencyKey, id.toString(), "AUTHORIZE", hash, PaymentResponse.class);
         if (replay.isPresent()) return replay.get();
 
         Payment payment = lockOrThrow(id);
+        scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
         payment.getStatus().checkTransitionTo(PaymentStatus.AUTHORIZED);
         if (req != null && Boolean.TRUE.equals(req.simulateFailure())) {
             recordAttempt(payment, AttemptType.AUTHORIZATION, AttemptStatus.FAILED,
@@ -149,6 +206,8 @@ public class PaymentService {
     // ------------------------------------------------------------ capture
     @Transactional
     public PaymentResponse capture(UUID id, PaymentActionRequest req, String idempotencyKey) {
+        UUID tenantId = tenantId();
+        authz.requireWrite(tenantId, Permissions.PAYMENTS_CAPTURE);
         long amount = req != null && req.amountPaise() != null ? req.amountPaise() : -1;
         String hash = IdempotencyService.sha256Hex("CAPTURE|" + id + "|" + amount);
         Optional<PaymentResponse> replay = idempotencyService.replay(
@@ -156,6 +215,7 @@ public class PaymentService {
         if (replay.isPresent()) return replay.get();
 
         Payment payment = lockOrThrow(id);
+        scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
         payment.getStatus().checkTransitionTo(PaymentStatus.CAPTURED);
         long captureAmount = amount == -1 ? payment.getAmountPaise() : amount;
         if (captureAmount <= 0 || captureAmount > payment.getAmountPaise()) {
@@ -185,12 +245,15 @@ public class PaymentService {
     // ------------------------------------------------------------ void
     @Transactional
     public PaymentResponse voidPayment(UUID id, String idempotencyKey) {
+        UUID tenantId = tenantId();
+        authz.requireWrite(tenantId, Permissions.PAYMENTS_VOID);
         String hash = IdempotencyService.sha256Hex("VOID|" + id);
         Optional<PaymentResponse> replay = idempotencyService.replay(
             idempotencyKey, id.toString(), "VOID", hash, PaymentResponse.class);
         if (replay.isPresent()) return replay.get();
 
         Payment payment = lockOrThrow(id);
+        scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
         payment.getStatus().checkTransitionTo(PaymentStatus.VOIDED);
         payment.setStatus(PaymentStatus.VOIDED);
         payment = paymentRepository.save(payment);
@@ -204,6 +267,8 @@ public class PaymentService {
     // ------------------------------------------------------------ refund
     @Transactional
     public PaymentResponse refund(UUID id, PaymentActionRequest req, String idempotencyKey) {
+        UUID tenantId = tenantId();
+        authz.requireWrite(tenantId, Permissions.REFUNDS_REQUEST);
         long amount = req != null && req.amountPaise() != null ? req.amountPaise() : -1;
         String hash = IdempotencyService.sha256Hex("REFUND|" + id + "|" + amount);
         Optional<PaymentResponse> replay = idempotencyService.replay(
@@ -211,6 +276,7 @@ public class PaymentService {
         if (replay.isPresent()) return replay.get();
 
         Payment payment = lockOrThrow(id);
+        scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
         if (payment.getStatus() != PaymentStatus.CAPTURED
                 && payment.getStatus() != PaymentStatus.PARTIALLY_REFUNDED) {
             throw new IllegalStateException("Invalid payment transition: " + payment.getStatus() + " -> refund");
@@ -224,7 +290,60 @@ public class PaymentService {
             throw ApiException.badRequest("Refund amount must be between 1 and "
                 + payment.refundablePaise() + " paise (refundable)");
         }
-        if (req != null && Boolean.TRUE.equals(req.simulateFailure())) {
+        // Maker-checker (SAAS §5.5): above the tenant threshold a refund
+        // is never executed by its requester — not even by a manager.
+        // It waits for a DIFFERENT Operations Manager to approve it.
+        long threshold = resolver.refundApprovalThresholdPaise();
+        if (refundAmount > threshold) {
+            var principal = TenantContextResolver.currentPrincipal();
+            RefundApproval approval = new RefundApproval();
+            approval.setTenantId(tenantId);
+            approval.setPaymentId(id);
+            approval.setMerchantId(payment.getMerchant().getId());
+            approval.setAmountPaise(refundAmount);
+            approval.setRequestedBy(principal == null ? new UUID(0L, 0L) : principal.getUserId());
+            approval.setRequestedByEmail(principal == null ? "system" : principal.getUsername());
+            refundApprovalRepository.save(approval);
+            auditService.logRich("REFUND_APPROVAL_REQUESTED", "RefundApproval",
+                approval.getId().toString(),
+                "Refund of " + refundAmount + " paise exceeds the approval threshold "
+                    + threshold + " paise; approval required",
+                tenantId, "SUCCESS", null, null);
+            throw new ApiException(org.springframework.http.HttpStatus.ACCEPTED,
+                "Refund of " + com.ledgerflow.domain.Money.format(refundAmount)
+                    + " exceeds the approval threshold and needs an Operations Manager "
+                    + "to approve it (approval " + approval.getId() + ")");
+        }
+        return executeRefund(id, refundAmount, idempotencyKey,
+            req != null && Boolean.TRUE.equals(req.simulateFailure()));
+    }
+
+    /**
+     * Executes a refund that has already passed the threshold / approval
+     * checks. Called by {@link #refund} for below-threshold refunds and
+     * by AdjustmentService after a manager approves a high-value refund.
+     */
+    @Transactional
+    public PaymentResponse executeRefund(UUID id, long refundAmount, String idempotencyKey,
+                                        boolean simulateFailure) {
+        String hash = IdempotencyService.sha256Hex("REFUND|" + id + "|" + refundAmount);
+        Optional<PaymentResponse> replay = idempotencyService.replay(
+            idempotencyKey, id.toString(), "REFUND", hash, PaymentResponse.class);
+        if (replay.isPresent()) return replay.get();
+
+        Payment payment = lockOrThrow(id);
+        if (payment.getStatus() != PaymentStatus.CAPTURED
+                && payment.getStatus() != PaymentStatus.PARTIALLY_REFUNDED) {
+            throw new IllegalStateException("Invalid payment transition: " + payment.getStatus() + " -> refund");
+        }
+        if (payment.getSettlementBatch() != null) {
+            throw ApiException.conflict("Refunds after settlement are rejected in v1 (payment already settled)");
+        }
+        if (refundAmount <= 0 || refundAmount > payment.refundablePaise()) {
+            throw ApiException.badRequest("Refund amount must be between 1 and "
+                + payment.refundablePaise() + " paise (refundable)");
+        }
+        if (simulateFailure) {
             recordAttempt(payment, AttemptType.REFUND, AttemptStatus.FAILED,
                 refundAmount, "Simulated processor failed the refund");
             throw ApiException.unprocessable("Simulated processor failed the refund");
@@ -245,18 +364,19 @@ public class PaymentService {
 
     // ------------------------------------------------------------ helpers
     private Payment findOrThrow(UUID id) {
-        return paymentRepository.findById(id)
+        return paymentRepository.findByTenantIdAndId(tenantId(), id)
             .orElseThrow(() -> ApiException.notFound("Payment " + id));
     }
 
     private Payment lockOrThrow(UUID id) {
-        return paymentRepository.findByIdForUpdate(id)
+        return paymentRepository.findByTenantIdAndIdForUpdate(tenantId(), id)
             .orElseThrow(() -> ApiException.notFound("Payment " + id));
     }
 
     private void recordAttempt(Payment payment, AttemptType type, AttemptStatus status,
                                Long amount, String reason) {
         PaymentAttempt attempt = new PaymentAttempt();
+        attempt.setTenantId(payment.getTenantId());
         attempt.setPayment(payment);
         attempt.setType(type);
         attempt.setStatus(status);

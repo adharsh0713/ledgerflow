@@ -12,6 +12,10 @@ import com.ledgerflow.dto.Dtos.SettlementResponse;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.PaymentRepository;
 import com.ledgerflow.repository.SettlementBatchRepository;
+import com.ledgerflow.security.AuthorizationService;
+import com.ledgerflow.security.MerchantScopeService;
+import com.ledgerflow.security.Permissions;
+import com.ledgerflow.security.TenantContextResolver;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -40,23 +44,35 @@ public class SettlementService {
     private final LedgerService ledgerService;
     private final IdempotencyService idempotencyService;
     private final AuditService auditService;
+    private final TenantContextResolver resolver;
+    private final AuthorizationService authz;
+    private final MerchantScopeService scope;
 
     public SettlementService(SettlementBatchRepository batchRepository,
                              PaymentRepository paymentRepository,
                              MerchantService merchantService,
                              LedgerService ledgerService,
                              IdempotencyService idempotencyService,
-                             AuditService auditService) {
+                             AuditService auditService,
+                             TenantContextResolver resolver,
+                             AuthorizationService authz,
+                             MerchantScopeService scope) {
         this.batchRepository = batchRepository;
         this.paymentRepository = paymentRepository;
         this.merchantService = merchantService;
         this.ledgerService = ledgerService;
         this.idempotencyService = idempotencyService;
         this.auditService = auditService;
+        this.resolver = resolver;
+        this.authz = authz;
+        this.scope = scope;
     }
 
     @Transactional
     public SettlementResponse createSettlement(CreateSettlementRequest req, String idempotencyKey) {
+        UUID tenantId = resolver.resolveTenantId();
+        authz.requireWrite(tenantId, Permissions.SETTLEMENTS_CREATE);
+        scope.requireMerchantAccess(tenantId, req.merchantId());
         if (req.periodStart().isAfter(req.periodEnd())) {
             throw ApiException.badRequest("periodStart must be on or before periodEnd");
         }
@@ -70,18 +86,19 @@ public class SettlementService {
         Instant cutoff = req.cutoffAt() != null ? req.cutoffAt()
             : req.periodEnd().atTime(LocalTime.MAX).toInstant(ZoneOffset.UTC);
 
-        if (batchRepository.findByMerchantIdAndPeriodStartAndPeriodEnd(
-                req.merchantId(), req.periodStart(), req.periodEnd()).isPresent()) {
+        if (batchRepository.findByTenantIdAndMerchantIdAndPeriodStartAndPeriodEnd(
+                tenantId, req.merchantId(), req.periodStart(), req.periodEnd()).isPresent()) {
             throw ApiException.conflict("A settlement batch already exists for this merchant and period");
         }
 
         List<Payment> eligible = paymentRepository.findEligibleForSettlement(
-            req.merchantId(), List.of(PaymentStatus.CAPTURED, PaymentStatus.PARTIALLY_REFUNDED), cutoff);
+            tenantId, req.merchantId(), List.of(PaymentStatus.CAPTURED, PaymentStatus.PARTIALLY_REFUNDED), cutoff);
         if (eligible.isEmpty()) {
             throw ApiException.badRequest("No eligible captured payments for this merchant and period");
         }
 
         SettlementBatch batch = new SettlementBatch();
+        batch.setTenantId(tenantId);
         batch.setBatchRef("STL-" + req.periodStart() + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         batch.setMerchant(merchant);
         batch.setPeriodStart(req.periodStart());
@@ -92,6 +109,7 @@ public class SettlementService {
         long gross = 0, fee = 0, refund = 0, net = 0;
         for (Payment payment : eligible) {
             SettlementItem item = new SettlementItem();
+            item.setTenantId(tenantId);
             item.setBatch(batch);
             item.setPayment(payment);
             item.setGrossAmountPaise(payment.getCapturedPaise());
@@ -141,8 +159,11 @@ public class SettlementService {
 
     @Transactional(readOnly = true)
     public SettlementResponse getSettlement(UUID id) {
-        SettlementBatch batch = batchRepository.findById(id)
+        UUID tenantId = resolver.resolveTenantId();
+        authz.requirePermission(tenantId, Permissions.SETTLEMENTS_READ);
+        SettlementBatch batch = batchRepository.findByTenantIdAndId(tenantId, id)
             .orElseThrow(() -> ApiException.notFound("Settlement batch " + id));
+        scope.requireMerchantAccess(tenantId, batch.getMerchant().getId());
         return toResponse(batch);
     }
 

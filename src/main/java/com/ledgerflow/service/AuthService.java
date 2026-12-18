@@ -1,0 +1,302 @@
+package com.ledgerflow.service;
+
+import com.ledgerflow.domain.AppUser;
+import com.ledgerflow.domain.PasswordResetToken;
+import com.ledgerflow.domain.TenantMembership;
+import com.ledgerflow.domain.UserSession;
+import com.ledgerflow.dto.AuthDtos.LoginResponse;
+import com.ledgerflow.dto.AuthDtos.MeResponse;
+import com.ledgerflow.dto.AuthDtos.SessionView;
+import com.ledgerflow.dto.AuthDtos.WorkspaceView;
+import com.ledgerflow.exception.ApiException;
+import com.ledgerflow.repository.AppUserRepository;
+import com.ledgerflow.repository.MerchantUserAccessRepository;
+import com.ledgerflow.repository.PasswordResetTokenRepository;
+import com.ledgerflow.repository.PlatformUserRoleRepository;
+import com.ledgerflow.repository.TenantMembershipRepository;
+import com.ledgerflow.repository.TenantRepository;
+import com.ledgerflow.repository.UserSessionRepository;
+import com.ledgerflow.security.LedgerFlowPrincipal;
+import com.ledgerflow.security.LoginRateLimiter;
+import com.ledgerflow.security.Permissions;
+import com.ledgerflow.security.TenantContextHolder;
+import com.ledgerflow.security.TenantContextResolver;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseCookie;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Authentication and session lifecycle (SaaS-3, SAAS §8/§16.1).
+ *
+ * <ul>
+ *   <li>Email-or-username + BCrypt password login; disabled/locked users
+ *       are rejected with the same generic 401 as a wrong password (no
+ *       account enumeration).</li>
+ *   <li>Server-side sessions: the cookie holds a random token, only its
+ *       SHA-256 hash is stored; absolute expiry 12h. Logout revokes the
+ *       session; disablement / password reset revoke ALL sessions.</li>
+ *   <li>Password reset via single-use, 1-hour, hash-only tokens; a
+ *       completed reset revokes all sessions.</li>
+ *   <li>Rate limiting: 5 failed logins per (email, IP) in 15 minutes lock
+ *       that key out; the account is also locked in the DB.</li>
+ * </ul>
+ * No bearer token or password is ever stored in browser storage: the
+ * console uses the HttpOnly cookie plus an in-memory CSRF token.
+ */
+@Service
+public class AuthService {
+
+    public static final String SESSION_COOKIE = "LF_SESSION";
+    public static final Duration SESSION_TTL = Duration.ofHours(12);
+    public static final Duration RESET_TOKEN_TTL = Duration.ofHours(1);
+
+    private final AppUserRepository userRepository;
+    private final TenantMembershipRepository membershipRepository;
+    private final MerchantUserAccessRepository accessRepository;
+    private final TenantRepository tenantRepository;
+    private final UserSessionRepository sessionRepository;
+    private final PasswordResetTokenRepository resetTokenRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final LoginRateLimiter rateLimiter;
+    private final AuditService auditService;
+    private final PlatformUserRoleRepository platformRoleRepository;
+
+    public AuthService(AppUserRepository userRepository,
+                       TenantMembershipRepository membershipRepository,
+                       MerchantUserAccessRepository accessRepository,
+                       TenantRepository tenantRepository,
+                       UserSessionRepository sessionRepository,
+                       PasswordResetTokenRepository resetTokenRepository,
+                       PasswordEncoder passwordEncoder,
+                       LoginRateLimiter rateLimiter,
+                       AuditService auditService,
+                       PlatformUserRoleRepository platformRoleRepository) {
+        this.userRepository = userRepository;
+        this.membershipRepository = membershipRepository;
+        this.accessRepository = accessRepository;
+        this.tenantRepository = tenantRepository;
+        this.sessionRepository = sessionRepository;
+        this.resetTokenRepository = resetTokenRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.rateLimiter = rateLimiter;
+        this.auditService = auditService;
+        this.platformRoleRepository = platformRoleRepository;
+    }
+
+    // ---------------------------------------------------------------- login
+    public record LoginResult(LoginResponse response, String rawSessionToken,
+                              String rawCsrfToken, boolean secureCookie) {}
+
+    @Transactional
+    public LoginResult login(String emailOrUsername, String password, HttpServletRequest req) {
+        String key = (emailOrUsername == null ? "" : emailOrUsername.toLowerCase())
+            + "|" + clientIp(req);
+        if (rateLimiter.isLockedOut(key)) {
+            throw ApiException.unauthorized("Invalid email or password");
+        }
+        AppUser user = userRepository
+            .findByUsernameOrEmail(emailOrUsername, emailOrUsername).orElse(null);
+        boolean ok = user != null && "ACTIVE".equals(user.getStatus()) && !user.isLocked()
+            && passwordEncoder.matches(password, user.getPasswordHash());
+        if (!ok) {
+            rateLimiter.recordFailure(key);
+            if (user != null) {
+                user.setFailedLoginCount(user.getFailedLoginCount() + 1);
+                if (user.getFailedLoginCount() >= LoginRateLimiter.MAX_ATTEMPTS) {
+                    user.setLockedUntil(Instant.now().plus(LoginRateLimiter.WINDOW));
+                }
+                userRepository.save(user);
+            }
+            auditService.logRich("LOGIN_FAILED", "AppUser",
+                user == null ? null : user.getId().toString(),
+                "Failed login for " + emailOrUsername,
+                TenantContextHolder.DEFAULT_TENANT_ID, "DENIED", "INVALID_CREDENTIALS", null);
+            // Generic message on purpose: never reveal whether the account exists.
+            throw ApiException.unauthorized("Invalid email or password");
+        }
+        rateLimiter.recordSuccess(key);
+        user.setFailedLoginCount(0);
+        user.setLockedUntil(null);
+        user.setLastLoginAt(Instant.now());
+        userRepository.save(user);
+
+        String rawSession = randomToken();
+        String rawCsrf = randomToken();
+        UserSession session = new UserSession();
+        session.setUserId(user.getId());
+        session.setTokenHash(IdempotencyService.sha256Hex(rawSession));
+        session.setCsrfTokenHash(IdempotencyService.sha256Hex(rawCsrf));
+        session.setExpiresAt(Instant.now().plus(SESSION_TTL));
+        session.setLastSeenAt(Instant.now());
+        session.setUserAgent(req.getHeader("User-Agent"));
+        session.setIpAddress(clientIp(req));
+        List<WorkspaceView> workspaces = workspacesFor(user);
+        if (workspaces.size() == 1) session.setCurrentTenantId(workspaces.get(0).tenantId());
+        session = sessionRepository.save(session);
+
+        MeResponse me = meFor(user, session.getCurrentTenantId());
+        auditService.logRich("LOGIN", "AppUser", user.getId().toString(),
+            "Login for " + user.getUsername(), session.getCurrentTenantId(),
+            "SUCCESS", null, null);
+        return new LoginResult(new LoginResponse(me, rawCsrf, session.getCurrentTenantId()),
+            rawSession, rawCsrf, req.isSecure());
+    }
+
+    /** Build the Set-Cookie header value for a fresh session. */
+    public static ResponseCookie sessionCookie(String rawToken, boolean secure, boolean clear) {
+        ResponseCookie.ResponseCookieBuilder b = ResponseCookie.from(SESSION_COOKIE,
+                clear ? "" : rawToken)
+            .httpOnly(true).sameSite("Lax").path("/");
+        if (secure) b.secure(true);
+        b.maxAge(clear ? Duration.ZERO : SESSION_TTL);
+        return b.build();
+    }
+
+    // --------------------------------------------------------------- logout
+    @Transactional
+    public void logoutCurrent(HttpServletRequest req) {
+        LedgerFlowPrincipal principal = TenantContextResolver.currentPrincipal();
+        Object sessionId = req.getAttribute(
+            com.ledgerflow.security.SessionAuthenticationFilter.ATTR_SESSION_ID);
+        if (sessionId instanceof UUID id) {
+            sessionRepository.findById(id).ifPresent(s -> {
+                s.setRevoked(true);
+                sessionRepository.save(s);
+            });
+            auditService.logRich("LOGOUT", "AppUser",
+                principal == null ? null : String.valueOf(principal.getUserId()),
+                "Logout", TenantContextHolder.get(), "SUCCESS", null, null);
+        }
+    }
+
+    @Transactional
+    public void revokeSession(UUID userId, UUID sessionId) {
+        UserSession session = sessionRepository.findById(sessionId)
+            .orElseThrow(() -> ApiException.notFound("Session"));
+        if (!session.getUserId().equals(userId)) throw ApiException.notFound("Session");
+        session.setRevoked(true);
+        sessionRepository.save(session);
+        auditService.logRich("SESSION_REVOKED", "UserSession", sessionId.toString(),
+            "Session revoked by user", TenantContextHolder.get(), "SUCCESS", null, null);
+    }
+
+    @Transactional
+    public void revokeAllSessions(UUID userId) {
+        for (UserSession s : sessionRepository.findByUserIdAndRevokedFalse(userId)) {
+            s.setRevoked(true);
+            sessionRepository.save(s);
+        }
+    }
+
+    public List<SessionView> listSessions(UUID userId, UUID currentSessionId) {
+        return sessionRepository.findByUserId(userId).stream()
+            .filter(s -> !s.isRevoked() && s.getExpiresAt().isAfter(Instant.now()))
+            .map(s -> new SessionView(s.getId(), s.getCreatedAt(), s.getExpiresAt(),
+                s.getLastSeenAt(), s.getId().equals(currentSessionId), s.getUserAgent()))
+            .toList();
+    }
+
+    // ------------------------------------------------------- password reset
+    /** Always succeeds silently: never reveal whether the email exists. */
+    @Transactional
+    public void forgotPassword(String email) {
+        AppUser user = userRepository.findByEmail(email).orElse(null);
+        if (user == null) return;
+        String rawToken = randomToken();
+        PasswordResetToken token = new PasswordResetToken();
+        token.setUserId(user.getId());
+        token.setTokenHash(IdempotencyService.sha256Hex(rawToken));
+        token.setExpiresAt(Instant.now().plus(RESET_TOKEN_TTL));
+        resetTokenRepository.save(token);
+        // No email provider in v1 (SAAS §7.2/§14): the token is recorded in
+        // the audit trail only as "issued", never its value. Operators can
+        // issue a reset for a known user through the admin flow instead.
+        auditService.logRich("PASSWORD_RESET_REQUESTED", "AppUser", user.getId().toString(),
+            "Password reset requested", TenantContextHolder.DEFAULT_TENANT_ID,
+            "SUCCESS", null, null);
+    }
+
+    @Transactional
+    public void resetPassword(String rawToken, String newPassword) {
+        String hash = IdempotencyService.sha256Hex(rawToken);
+        PasswordResetToken token = resetTokenRepository.findByTokenHash(hash)
+            .orElseThrow(() -> ApiException.badRequest("Invalid or expired reset token"));
+        if (!token.isUsable()) {
+            throw ApiException.badRequest("Invalid or expired reset token");
+        }
+        AppUser user = userRepository.findById(token.getUserId())
+            .orElseThrow(() -> ApiException.badRequest("Invalid or expired reset token"));
+        token.setUsedAt(Instant.now());
+        resetTokenRepository.save(token);
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        user.setFailedLoginCount(0);
+        user.setLockedUntil(null);
+        userRepository.save(user);
+        revokeAllSessions(user.getId());
+        auditService.logRich("PASSWORD_RESET", "AppUser", user.getId().toString(),
+            "Password reset completed; all sessions revoked",
+            TenantContextHolder.DEFAULT_TENANT_ID, "SUCCESS", null, null);
+    }
+
+    // ------------------------------------------------------------- me / etc
+    public MeResponse meFor(AppUser user, UUID currentTenantId) {
+        List<WorkspaceView> workspaces = workspacesFor(user);
+        List<String> platformRoles = userPlatformRoles(user.getId());
+        List<String> permissions = new ArrayList<>();
+        UUID tenantId = currentTenantId != null ? currentTenantId
+            : workspaces.isEmpty() ? null : workspaces.get(0).tenantId();
+        if (tenantId != null) {
+            workspaces.stream().filter(w -> w.tenantId().equals(tenantId)).findFirst()
+                .ifPresent(w -> permissions.addAll(Permissions.forRole(w.role())));
+        }
+        permissions.addAll(platformRoles.stream()
+            .flatMap(r -> Permissions.forRole(r).stream()).toList());
+        return new MeResponse(user.getId(), user.getUsername(), user.getEmail(),
+            user.getDisplayName(), platformRoles, workspaces,
+            permissions.stream().distinct().sorted().toList(), tenantId);
+    }
+
+    public List<WorkspaceView> workspacesFor(AppUser user) {
+        List<WorkspaceView> out = new ArrayList<>();
+        for (TenantMembership m : membershipRepository.findByUserId(user.getId())) {
+            if (!m.isActive()) continue;
+            tenantRepository.findById(m.getTenantId()).ifPresent(t -> {
+                List<UUID> merchants = "MERCHANT_VIEWER".equals(m.getRole())
+                    ? accessRepository.findByTenantIdAndMembershipId(t.getId(), m.getId())
+                        .stream().map(a -> a.getMerchantId()).toList()
+                    : List.of();
+                out.add(new WorkspaceView(t.getId(), t.getSlug(), t.getName(),
+                    m.getRole(), m.getStatus(), merchants));
+            });
+        }
+        return out;
+    }
+
+    public List<String> userPlatformRoles(UUID userId) {
+        return platformRoleRepository.findByUserId(userId).stream()
+            .map(r -> r.getRole()).toList();
+    }
+
+    // -------------------------------------------------------------- helpers
+    public static String randomToken() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    public static String clientIp(HttpServletRequest req) {
+        String forwarded = req.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) return forwarded.split(",")[0].trim();
+        return req.getRemoteAddr();
+    }
+}

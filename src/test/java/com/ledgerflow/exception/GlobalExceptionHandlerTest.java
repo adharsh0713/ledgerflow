@@ -12,13 +12,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import com.ledgerflow.service.AuditService;
+
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /** Error-shape contract: status codes, no internal detail, correlation id on every error. */
 class GlobalExceptionHandlerTest {
 
-    private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
+    private final GlobalExceptionHandler handler =
+        new GlobalExceptionHandler(mock(AuditService.class));
 
     private WebRequest request() {
         WebRequest req = mock(WebRequest.class);

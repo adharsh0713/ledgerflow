@@ -1,17 +1,19 @@
 package com.ledgerflow.config;
 
+import com.ledgerflow.security.ApiCredentialAuthenticationFilter;
+import com.ledgerflow.security.CsrfCheckFilter;
+import com.ledgerflow.security.SessionAuthenticationFilter;
+import com.ledgerflow.security.TenantContextFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.userdetails.User;
-import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -19,40 +21,61 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import java.util.List;
 
 /**
- * Demo authentication for a simulated system: HTTP Basic + in-memory users.
- * Roles are enforced in the backend with @PreAuthorize, never only by hiding
- * UI elements. See docs/SECURITY.md.
+ * Authentication (SaaS-3). Three mechanisms, in filter order:
  *
- * Demo credentials (change in production, use a real identity provider):
- *   operator / operator   -> OPERATOR         (writes)
- *   auditor  / auditor    -> AUDITOR          (read-only)
- *   merchant / merchant   -> MERCHANT_VIEWER   (read-only)
+ * <ol>
+ *   <li>Cookie session (browser console): HttpOnly SameSite cookie, server
+ *       side session row, CSRF token required for mutations.</li>
+ *   <li>Merchant-scoped API credential: HTTP Basic with an {@code ak_}
+ *       username (SAAS §3.4).</li>
+ *   <li>HTTP Basic with DB-backed user credentials — KEPT for API clients.
+ *       A separate artifact site calls the live API with HTTP Basic
+ *       operator credentials; removing Basic would break it. Basic is
+ *       for API use; the browser console uses cookie sessions and never
+ *       stores credentials in sessionStorage any more.</li>
+ * </ol>
+ *
+ * Sessions are server-side rows, not HttpSession, so the policy stays
+ * STATELESS. Demo logins (operator/auditor/merchant/platform) are seeded
+ * DB users in the default tenant — demo-only, see docs/SECURITY.md.
  */
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+            SessionAuthenticationFilter sessionFilter,
+            ApiCredentialAuthenticationFilter apiCredentialFilter,
+            TenantContextFilter tenantContextFilter,
+            CsrfCheckFilter csrfCheckFilter) throws Exception {
         http
             .cors(c -> c.configurationSource(corsConfigurationSource()))
-            .csrf(AbstractHttpConfigurer::disable) // stateless API, no browser session
+            .csrf(AbstractHttpConfigurer::disable) // custom CsrfCheckFilter for cookie sessions
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> a
                 .requestMatchers("/actuator/health").permitAll()
-                .requestMatchers("/", "/index.html", "/login.html", "/console.html", "/app.js", "/styles.css", "/favicon.ico").permitAll()
+                .requestMatchers("/", "/index.html", "/login.html", "/console.html",
+                    "/app.js", "/styles.css", "/favicon.ico").permitAll()
+                .requestMatchers("/api/v1/auth/login", "/api/v1/auth/forgot-password",
+                    "/api/v1/auth/reset-password").permitAll()
+                .requestMatchers("/api/v1/invitations/*/accept").permitAll()
                 .requestMatchers("/api/v1/**").authenticated()
                 .anyRequest().denyAll())
-            .httpBasic(b -> {});
+            .httpBasic(b -> {})
+            .addFilterBefore(apiCredentialFilter, BasicAuthenticationFilter.class)
+            .addFilterBefore(sessionFilter, BasicAuthenticationFilter.class)
+            .addFilterAfter(tenantContextFilter, BasicAuthenticationFilter.class)
+            .addFilterAfter(csrfCheckFilter, TenantContextFilter.class);
         return http.build();
     }
 
     /**
-     * CORS for the LedgerFlow site and any other browser client.
-     * Demo project with public demo credentials: any origin may call
-     * /api/v1/** with the Authorization header. No cookies are used,
-     * so credentials are not involved and a wildcard origin is safe here.
-     * Tighten to the site's exact origin before any real use.
+     * CORS for the LedgerFlow site and API clients. Wildcard origin with
+     * no credentials, as before: API clients use HTTP Basic (an
+     * Authorization header, not a cookie), and the console is same-origin
+     * so cookie sessions do not need cross-origin credentials. Tighten to
+     * the site's exact origin before any real use.
      */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
@@ -64,17 +87,6 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/v1/**", config);
         return source;
-    }
-
-    @Bean
-    public UserDetailsService userDetailsService(PasswordEncoder encoder) {
-        return new InMemoryUserDetailsManager(
-            User.withUsername("operator").password(encoder.encode("operator"))
-                .roles("OPERATOR").build(),
-            User.withUsername("auditor").password(encoder.encode("auditor"))
-                .roles("AUDITOR").build(),
-            User.withUsername("merchant").password(encoder.encode("merchant"))
-                .roles("MERCHANT_VIEWER").build());
     }
 
     @Bean

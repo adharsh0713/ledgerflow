@@ -19,7 +19,7 @@
     <p><a class="back-link" href="/">&larr; Back to the LedgerFlow home page</a></p>
     <p class="login-eyebrow">LedgerFlow Console</p>
     <h1 class="heading-3">Sign in to the console</h1>
-    <p class="body-3 muted">Use one of the demo logins. Operator can write, auditor is read only, merchant login opens one merchant portal.</p>
+    <p class="body-3 muted">Use one of the demo logins. Operator can write, auditor is read only, merchant login opens one merchant portal. Sign-in uses a server-side session cookie; nothing is stored in this browser.</p>
     <form id="login-form" novalidate>
       <label class="field">
         <span class="field-label">Username</span>
@@ -32,6 +32,46 @@
       <p id="login-error" class="error-text" role="alert" hidden></p>
       <button class="btn btn-primary btn-block" type="submit" id="login-btn">Sign in</button>
     </form>
+    <p class="caption-2"><a href="#" id="forgot-link">Forgot your password?</a></p>
+    <div id="forgot-box" hidden>
+      <form id="forgot-form" novalidate>
+        <label class="field">
+          <span class="field-label">Email</span>
+          <input id="forgot-email" type="email" autocomplete="email" placeholder="you@example.com" required>
+        </label>
+        <button class="btn btn-secondary btn-block" type="submit">Send reset link</button>
+      </form>
+      <p id="forgot-note" class="note-box space-top" role="status" hidden></p>
+    </div>
+    <div id="reset-box" hidden>
+      <h2 class="heading-5">Reset your password</h2>
+      <form id="reset-form" novalidate>
+        <label class="field">
+          <span class="field-label">New password (at least 8 characters)</span>
+          <input id="reset-pass" type="password" autocomplete="new-password" required minlength="8">
+        </label>
+        <p id="reset-error" class="error-text" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">Reset password</button>
+      </form>
+      <p id="reset-note" class="note-box space-top" role="status" hidden></p>
+    </div>
+    <div id="invite-box" hidden>
+      <h2 class="heading-5">Accept your invitation</h2>
+      <p class="body-3 muted">Set a password for your new account. The invitation link works once and expires.</p>
+      <form id="invite-form" novalidate>
+        <label class="field">
+          <span class="field-label">Display name</span>
+          <input id="invite-name" type="text" autocomplete="name" placeholder="Your name">
+        </label>
+        <label class="field">
+          <span class="field-label">Password (at least 8 characters)</span>
+          <input id="invite-pass" type="password" autocomplete="new-password" required minlength="8">
+        </label>
+        <p id="invite-error" class="error-text" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">Accept invitation</button>
+      </form>
+      <p id="invite-note" class="note-box space-top" role="status" hidden></p>
+    </div>
     <div class="demo-logins">
       <p class="caption-2">Demo logins</p>
       <button type="button" class="chip-btn" data-user="operator" data-pass="operator">operator / operator</button>

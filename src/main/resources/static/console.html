@@ -25,6 +25,8 @@
         </div>
       </div>
       <div class="topbar-right">
+        <label class="caption-2 muted" for="workspace-select" id="workspace-label" hidden>Workspace</label>
+        <select id="workspace-select" hidden></select>
         <span id="role-badge" class="chip chip-green" hidden></span>
         <span id="whoami" class="caption-2 muted"></span>
         <button id="logout-btn" class="btn btn-ghost" type="button">Sign out</button>
@@ -46,7 +48,7 @@
       </div>
       <div id="merchant-picker" class="card space-bottom" hidden>
         <h3 class="title-2">Which merchant are you?</h3>
-        <p class="body-3 muted">The Merchant Portal shows one merchant only. Pick your merchant to open its dashboard. The list comes from the server; if the server cannot be reached, the list saved in this browser is used instead.</p>
+        <p class="body-3 muted">The Merchant Portal shows one merchant at a time. Pick one of the merchants the server assigned to you. The server enforces the assignment on every request; this picker only chooses what to display.</p>
         <form id="merchant-picker-form" novalidate>
           <label class="field"><span class="field-label">Merchant</span>
             <select id="picker-merchant" required></select></label>
@@ -76,15 +78,6 @@
             <button class="btn btn-primary" type="submit" id="m-submit">Create merchant</button>
           </form>
           <p class="caption-2 muted space-top">The backend charges a fixed 2 percent fee on every capture, whatever is entered elsewhere.</p>
-        </div>
-        <div class="card write-only">
-          <h3 class="title-2">Register a merchant you already have</h3>
-          <p class="body-3 muted">The merchant list comes from the server. If a merchant is missing from the list, paste its ID here to fetch it from the API and add it to the list saved in this browser.</p>
-          <form id="merchant-by-id-form" novalidate>
-            <label class="field"><span class="field-label">Merchant ID</span>
-              <input id="m-by-id" type="text" placeholder="UUID" required></label>
-            <button class="btn btn-secondary" type="submit">Add by ID</button>
-          </form>
         </div>
       </div>
       <h3 class="title-2 section-sub">Merchants</h3>
@@ -212,6 +205,143 @@
           </select></label>
       </div>
       <div id="exception-list"></div>
+    </section>
+
+    <!-- Approvals -->
+    <section id="section-approvals" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Approvals</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="approvals">Refresh</button>
+      </div>
+      <p class="body-3 muted space-bottom">Maker-checker: refunds above the tenant threshold and financial adjustments are never executed by their requester. A different Operations Manager approves or rejects them here.</p>
+      <h3 class="title-2 section-sub">Pending refund approvals</h3>
+      <div id="refund-approvals"></div>
+      <h3 class="title-2 section-sub">Pending adjustments</h3>
+      <div id="adjustment-list"></div>
+      <div class="card space-top" id="adjustment-propose-card">
+        <h3 class="title-2">Propose a financial adjustment</h3>
+        <p class="body-3 muted">An approved adjustment posts as a new balanced journal entry. It never edits an existing entry.</p>
+        <form id="adjustment-form" novalidate>
+          <div class="form-row">
+            <label class="field"><span class="field-label">Merchant</span>
+              <select id="adj-merchant" required></select></label>
+            <label class="field"><span class="field-label">Amount in rupees</span>
+              <input id="adj-amount" type="number" min="0.01" step="0.01" placeholder="100" required></label>
+            <label class="field"><span class="field-label">Direction</span>
+              <select id="adj-direction"><option value="CREDIT">Credit (increase payable)</option><option value="DEBIT">Debit (decrease payable)</option></select></label>
+          </div>
+          <label class="field"><span class="field-label">Reason</span>
+            <input id="adj-reason" type="text" placeholder="Goodwill credit for delayed settlement" required></label>
+          <button class="btn btn-primary" type="submit" id="adj-submit">Propose adjustment</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Administration -->
+    <section id="section-admin" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Administration</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="admin">Refresh</button>
+      </div>
+      <h3 class="title-2 section-sub">Team &amp; Roles</h3>
+      <div id="member-list"></div>
+      <div class="card space-top" id="admin-invite-card">
+        <h3 class="title-2">Invite a team member</h3>
+        <form id="invite-form" novalidate>
+          <div class="form-row">
+            <label class="field"><span class="field-label">Email</span>
+              <input id="invite-email" type="email" placeholder="teammate@example.com" required></label>
+            <label class="field"><span class="field-label">Role</span>
+              <select id="invite-role">
+                <option value="OPERATIONS_MANAGER">Operations Manager</option>
+                <option value="OPERATIONS_OPERATOR">Operations Operator</option>
+                <option value="RECONCILIATION_OPERATOR">Reconciliation Operator</option>
+                <option value="AUDITOR">Auditor</option>
+                <option value="MERCHANT_VIEWER">Merchant Viewer</option>
+                <option value="TENANT_ADMIN">Tenant Admin</option>
+              </select></label>
+          </div>
+          <p class="caption-2 muted">Merchant Viewer only: assign merchants below. Other roles see the whole workspace.</p>
+          <div id="invite-merchants" class="space-bottom"></div>
+          <button class="btn btn-primary" type="submit" id="invite-submit">Send invitation</button>
+        </form>
+        <p id="invite-accept-url" class="note-box space-top" role="status" hidden></p>
+      </div>
+      <h3 class="title-2 section-sub">Pending invitations</h3>
+      <div id="invitation-list"></div>
+      <h3 class="title-2 section-sub">Tenant Settings</h3>
+      <div class="card">
+        <form id="tenant-settings-form" novalidate>
+          <div class="form-row">
+            <label class="field"><span class="field-label">Workspace name</span>
+              <input id="tenant-name" type="text" required></label>
+            <label class="field"><span class="field-label">Timezone</span>
+              <input id="tenant-timezone" type="text" placeholder="Asia/Kolkata"></label>
+          </div>
+          <div class="form-row">
+            <label class="field"><span class="field-label">Contact email</span>
+              <input id="tenant-email" type="email"></label>
+            <label class="field"><span class="field-label">Refund approval threshold (rupees)</span>
+              <input id="tenant-threshold" type="number" min="0" step="1" placeholder="5000"></label>
+          </div>
+          <p class="caption-2 muted">Refunds above this amount need a second manager's approval. Default is ₹5,000.</p>
+          <button class="btn btn-primary" type="submit" id="tenant-save">Save settings</button>
+        </form>
+      </div>
+      <h3 class="title-2 section-sub">API Credentials</h3>
+      <div id="credential-list"></div>
+      <div class="card space-top" id="admin-credentials-card">
+        <h3 class="title-2">Create an API credential</h3>
+        <p class="body-3 muted">Merchant-scoped and revocable. The secret is shown once; use it as the Basic-auth password with the public ID as the username.</p>
+        <form id="credential-form" novalidate>
+          <div class="form-row">
+            <label class="field"><span class="field-label">Merchant</span>
+              <select id="cred-merchant" required></select></label>
+            <label class="field"><span class="field-label">Name</span>
+              <input id="cred-name" type="text" placeholder="Acme POS integration" required></label>
+            <label class="field"><span class="field-label">Scopes</span>
+              <input id="cred-scopes" type="text" placeholder="payments.read payments.create"></label>
+          </div>
+          <button class="btn btn-primary" type="submit" id="cred-submit">Create credential</button>
+        </form>
+        <p id="credential-secret" class="note-box space-top" role="status" hidden></p>
+      </div>
+      <h3 class="title-2 section-sub">Plan &amp; Usage</h3>
+      <div class="card"><div id="plan-view"></div></div>
+    </section>
+
+    <!-- Reports -->
+    <section id="section-reports" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Reports</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="reports">Refresh</button>
+      </div>
+      <div id="report-summary"></div>
+    </section>
+
+    <!-- Audit Log -->
+    <section id="section-audit" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Audit Log</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="audit">Refresh</button>
+      </div>
+      <p class="body-3 muted space-bottom">Role changes, invitations, approvals and denied access attempts. Audit rows are append-only and cannot be edited or deleted.</p>
+      <div id="audit-list"></div>
+    </section>
+
+    <!-- Platform Console -->
+    <section id="section-platform" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Platform Console</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="platform">Refresh</button>
+      </div>
+      <p class="body-3 muted space-bottom">Platform roles only. Platform Support can see tenant health but cannot read tenant financial data.</p>
+      <h3 class="title-2 section-sub">Tenants</h3>
+      <div id="platform-tenant-list"></div>
+      <h3 class="title-2 section-sub">Platform health</h3>
+      <div class="card"><div id="platform-health"></div></div>
+      <h3 class="title-2 section-sub">Platform audit</h3>
+      <div id="platform-audit-list"></div>
     </section>
 
     <footer class="page-foot">

@@ -18,6 +18,11 @@ import com.ledgerflow.repository.ReconciliationExceptionRepository;
 import com.ledgerflow.repository.ReconciliationMatchRepository;
 import com.ledgerflow.repository.StatementImportRepository;
 import com.ledgerflow.repository.StatementLineRepository;
+import com.ledgerflow.repository.TenantEntitlementRepository;
+import com.ledgerflow.security.AuthorizationService;
+import com.ledgerflow.security.MerchantScopeService;
+import com.ledgerflow.security.Permissions;
+import com.ledgerflow.security.TenantContextResolver;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -53,6 +58,10 @@ public class ReconciliationService {
     private final PaymentRepository paymentRepository;
     private final AuditService auditService;
     private final int dateToleranceDays;
+    private final TenantContextResolver resolver;
+    private final AuthorizationService authz;
+    private final MerchantScopeService scope;
+    private final TenantEntitlementRepository entitlementRepository;
 
     public ReconciliationService(StatementImportRepository importRepository,
                                  StatementLineRepository lineRepository,
@@ -60,7 +69,11 @@ public class ReconciliationService {
                                  ReconciliationExceptionRepository exceptionRepository,
                                  PaymentRepository paymentRepository,
                                  AuditService auditService,
-                                 @Value("${ledgerflow.reconciliation.date-tolerance-days:2}") int dateToleranceDays) {
+                                 @Value("${ledgerflow.reconciliation.date-tolerance-days:2}") int dateToleranceDays,
+                                 TenantContextResolver resolver,
+                                 AuthorizationService authz,
+                                 MerchantScopeService scope,
+                                 TenantEntitlementRepository entitlementRepository) {
         this.importRepository = importRepository;
         this.lineRepository = lineRepository;
         this.matchRepository = matchRepository;
@@ -68,6 +81,14 @@ public class ReconciliationService {
         this.paymentRepository = paymentRepository;
         this.auditService = auditService;
         this.dateToleranceDays = dateToleranceDays;
+        this.resolver = resolver;
+        this.authz = authz;
+        this.scope = scope;
+        this.entitlementRepository = entitlementRepository;
+    }
+
+    private UUID tenantId() {
+        return resolver.resolveTenantId();
     }
 
     /** Parsed, validated CSV row. */
@@ -149,15 +170,24 @@ public class ReconciliationService {
 
     @Transactional
     public ReconciliationImportResponse importStatement(byte[] bytes, String fileName, String actor) {
+        UUID tenantId = tenantId();
+        authz.requireWrite(tenantId, Permissions.RECONCILIATION_IMPORT);
         String fileHash = IdempotencyService.sha256Hex(bytes);
-        var existing = importRepository.findByFileHash(fileHash);
+        var existing = importRepository.findByTenantIdAndFileHash(tenantId, fileHash);
         if (existing.isPresent()) {
             // Reimport is safe: return the original import, no new rows/effects.
             return toResponse(existing.get(), true);
         }
         List<ParsedRow> rows = parseAndValidate(bytes);
+        var entitlement = entitlementRepository.findByTenantId(tenantId).orElse(null);
+        if (entitlement != null && entitlement.getMaxImportRows() != null
+                && rows.size() > entitlement.getMaxImportRows()) {
+            throw ApiException.badRequest("Statement exceeds the tenant import limit of "
+                + entitlement.getMaxImportRows() + " rows");
+        }
 
         StatementImport importRecord = new StatementImport();
+        importRecord.setTenantId(tenantId);
         importRecord.setFileName(fileName);
         importRecord.setFileHash(fileHash);
         importRecord.setImportedBy(actor);
@@ -170,6 +200,7 @@ public class ReconciliationService {
         for (ParsedRow row : rows) {
             importedRefs.add(row.paymentRef());
             StatementLine line = new StatementLine();
+            line.setTenantId(tenantId);
             line.setStatementImport(importRecord);
             line.setStatementRef(row.statementRef());
             line.setPaymentRef(row.paymentRef());
@@ -177,8 +208,8 @@ public class ReconciliationService {
             line.setCurrency(row.currency());
             line.setValueDate(row.valueDate());
 
-            List<Payment> candidates = paymentRepository.findByMerchantReferenceAndStatusIn(
-                row.paymentRef(), List.of(PaymentStatus.CAPTURED, PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED));
+            List<Payment> candidates = paymentRepository.findByTenantIdAndMerchantReferenceAndStatusIn(
+                tenantId, row.paymentRef(), List.of(PaymentStatus.CAPTURED, PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED));
             StatementMatcher.Decision decision = StatementMatcher.match(
                 candidates, row.amountPaise(), row.valueDate(), dateToleranceDays);
 
@@ -200,6 +231,7 @@ public class ReconciliationService {
             if (decision.outcome() == StatementMatcher.Outcome.MATCHED) {
                 matched++;
                 ReconciliationMatch match = new ReconciliationMatch();
+                match.setTenantId(tenantId);
                 match.setStatementLine(line);
                 match.setPayment(decision.payment());
                 matchRepository.save(match);
@@ -211,13 +243,16 @@ public class ReconciliationService {
         }
 
         // Unmatched internal payments: captured but absent from this statement.
-        List<Payment> allCaptured = paymentRepository.findAll().stream()
+        // Tenant-scoped: only this tenant's captured payments can appear here.
+        List<Payment> allCaptured = paymentRepository.findByTenantIdAndStatusIn(tenantId,
+                List.of(PaymentStatus.CAPTURED, PaymentStatus.PARTIALLY_REFUNDED)).stream()
             .filter(p -> p.getStatus() == PaymentStatus.CAPTURED
                 || p.getStatus() == PaymentStatus.PARTIALLY_REFUNDED)
             .toList();
         for (Payment payment : allCaptured) {
             if (!importedRefs.contains(payment.getMerchantReference())) {
                 ReconciliationException ex = new ReconciliationException();
+                ex.setTenantId(tenantId);
                 ex.setType(ExceptionType.UNMATCHED_INTERNAL);
                 ex.setSeverity(ExceptionSeverity.LOW);
                 ex.setPayment(payment);
@@ -239,6 +274,7 @@ public class ReconciliationService {
 
     private void createException(StatementMatcher.Decision decision, StatementLine line) {
         ReconciliationException ex = new ReconciliationException();
+        ex.setTenantId(line.getTenantId());
         ex.setStatementLine(line);
         ex.setPayment(decision.payment());
         ex.setDescription(decision.note());
@@ -269,7 +305,9 @@ public class ReconciliationService {
 
     @Transactional(readOnly = true)
     public ReconciliationImportResponse getImport(UUID id) {
-        StatementImport importRecord = importRepository.findById(id)
+        UUID tenantId = tenantId();
+        authz.requirePermission(tenantId, Permissions.RECONCILIATION_READ);
+        StatementImport importRecord = importRepository.findByTenantIdAndId(tenantId, id)
             .orElseThrow(() -> ApiException.notFound("Statement import " + id));
         return toResponse(importRecord, false);
     }
@@ -277,10 +315,12 @@ public class ReconciliationService {
     @Transactional(readOnly = true)
     public PageResponse<ReconciliationExceptionResponse> listExceptions(
             com.ledgerflow.domain.ExceptionStatus status, Pageable pageable) {
+        UUID tenantId = tenantId();
+        // Merchant viewers have no exception access at all (SAAS §5.3).
+        authz.requirePermission(tenantId, Permissions.EXCEPTIONS_READ);
         Page<ReconciliationException> page = status == null
-            ? exceptionRepository.findAll(pageable)
-            : exceptionRepository.findAll(
-                (root, query, cb) -> cb.equal(root.get("status"), status), pageable);
+            ? exceptionRepository.findByTenantId(tenantId, pageable)
+            : exceptionRepository.findByTenantIdAndStatus(tenantId, status, pageable);
         return new PageResponse<>(page.map(ReconciliationService::toExceptionResponse).getContent(),
             page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
     }
@@ -288,7 +328,9 @@ public class ReconciliationService {
     @Transactional
     public ReconciliationExceptionResponse resolveException(
             UUID id, ResolveExceptionRequest req, String actor) {
-        ReconciliationException ex = exceptionRepository.findById(id)
+        UUID tenantId = tenantId();
+        authz.requireWrite(tenantId, Permissions.EXCEPTIONS_APPROVE_RESOLUTION);
+        ReconciliationException ex = exceptionRepository.findByTenantIdAndId(tenantId, id)
             .orElseThrow(() -> ApiException.notFound("Reconciliation exception " + id));
         if (ex.getStatus() == com.ledgerflow.domain.ExceptionStatus.RESOLVED) {
             throw ApiException.conflict("Exception is already resolved");

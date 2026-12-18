@@ -7,5 +7,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface StatementImportRepository extends JpaRepository<StatementImport, UUID> {
-    Optional<StatementImport> findByFileHash(String fileHash);
+    Optional<StatementImport> findByTenantIdAndFileHash(UUID tenantId, String fileHash);
+    Optional<StatementImport> findByTenantIdAndId(UUID tenantId, UUID id);
 }

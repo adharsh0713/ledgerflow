@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ledgerflow.domain.IdempotencyRecord;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.IdempotencyRecordRepository;
+import com.ledgerflow.security.TenantContextHolder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,11 @@ public class IdempotencyService {
         this.objectMapper = objectMapper;
     }
 
+    /** Current tenant for idempotency scoping (SAAS §9.6). */
+    public static java.util.UUID currentTenantId() {
+        return TenantContextHolder.get();
+    }
+
     public static String sha256Hex(String input) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -57,7 +63,7 @@ public class IdempotencyService {
     public <T> Optional<T> replay(String key, String scope, String operation,
                                   String requestHash, Class<T> type) {
         if (key == null || key.isBlank()) return Optional.empty();
-        return repository.findByIdempotencyKeyAndMerchantIdAndOperation(key, scope, operation)
+        return repository.findByTenantIdAndIdempotencyKeyAndMerchantIdAndOperation(currentTenantId(), key, scope, operation)
             .map(record -> {
                 if (!record.getRequestHash().equals(requestHash)) {
                     throw ApiException.conflict(
@@ -79,6 +85,7 @@ public class IdempotencyService {
         if (key == null || key.isBlank()) return;
         try {
             IdempotencyRecord record = new IdempotencyRecord();
+            record.setTenantId(currentTenantId());
             record.setIdempotencyKey(key);
             record.setMerchantId(scope);
             record.setOperation(operation);

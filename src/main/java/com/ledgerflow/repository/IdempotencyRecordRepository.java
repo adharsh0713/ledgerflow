@@ -7,6 +7,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface IdempotencyRecordRepository extends JpaRepository<IdempotencyRecord, UUID> {
-    Optional<IdempotencyRecord> findByIdempotencyKeyAndMerchantIdAndOperation(
-            String idempotencyKey, String merchantId, String operation);
+    Optional<IdempotencyRecord> findByTenantIdAndIdempotencyKeyAndMerchantIdAndOperation(
+            UUID tenantId, String idempotencyKey, String merchantId, String operation);
 }

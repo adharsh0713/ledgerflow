@@ -11,12 +11,17 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /** Auditable record of one exact, unambiguous match. */
 @Entity
 @Table(name = "reconciliation_matches")
 @Getter @Setter @NoArgsConstructor
 public class ReconciliationMatch extends BaseEntity {
+
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "statement_line_id")

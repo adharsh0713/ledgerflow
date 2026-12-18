@@ -1,54 +1,65 @@
-/* LedgerFlow console: talks to /api/v1 on the same origin with HTTP Basic auth.
-   Pages: / is the landing page, /login.html signs in, /console.html is the
-   role based workspace. Roles come from the demo logins: operator runs the
-   full operations workspace, auditor is read only, merchant sees one
-   merchant portal. The backend stays the enforcement point. */
+/* LedgerFlow console (SAAS-6): talks to /api/v1 on the same origin with a
+   server-side cookie session (LF_SESSION, HttpOnly) and a CSRF token kept
+   only in memory. No credentials, tokens or Basic auth ever live in
+   sessionStorage or localStorage. Pages: / is the landing page,
+   /login.html signs in, /console.html is the workspace. What the user can
+   see and do comes from GET /me (permissions + workspace role + assigned
+   merchants for MERCHANT_VIEWER), never from the username. The backend
+   stays the enforcement point: the UI only hides what the server would
+   reject anyway, and the merchant picker lists only the merchants the
+   server assigned to this user — it is not the access control. */
 (function () {
   'use strict';
 
   var API = '/api/v1';
-  var AUTH_KEY = 'lf-auth';
-  var USER_KEY = 'lf-user';
-  var MERCHANTS_KEY = 'lf-merchants';
-  var ASSIGNMENT_KEY = 'lf-merchant-assignment';
 
-  var ROLES = {
-    operator: {
-      label: 'Operations', banner: '',
-      tabs: [
-        { id: 'overview', label: 'Overview' },
-        { id: 'merchants', label: 'Merchants' },
-        { id: 'payments', label: 'Payments' },
-        { id: 'ledger', label: 'Ledger' },
-        { id: 'settlements', label: 'Settlements' },
-        { id: 'reconcile', label: 'Reconcile' },
-        { id: 'exceptions', label: 'Exceptions' }
-      ]
-    },
-    auditor: {
-      label: 'Auditor', banner: 'You are signed in as auditor. This view is read only.',
-      tabs: [
-        { id: 'overview', label: 'Overview' },
-        { id: 'merchants', label: 'Merchants' },
-        { id: 'payments', label: 'Payments' },
-        { id: 'ledger', label: 'Ledger' },
-        { id: 'settlements', label: 'Settlements' },
-        { id: 'exceptions', label: 'Exceptions' }
-      ]
-    },
-    merchant: {
-      label: 'Merchant Portal', banner: '',
-      tabs: [
-        { id: 'overview', label: 'Overview' },
-        { id: 'payments', label: 'Transactions' },
-        { id: 'settlements', label: 'Settlements' },
-        { id: 'ledger', label: 'Ledger statement' }
-      ]
+  /* ---------- session state (in memory only) ---------- */
+
+  var me = null;            // MeResponse from GET /me
+  var csrfToken = null;     // from POST /auth/login; never persisted
+  var apiMerchants = null;  // merchant list from GET /merchants
+  var currentSection = '';
+  var sectionLoaders = {};
+
+  function currentWorkspace() {
+    if (!me || !me.currentTenantId) return null;
+    var found = null;
+    (me.memberships || []).forEach(function (w) {
+      if (w.tenantId === me.currentTenantId) found = w;
+    });
+    return found || ((me.memberships || [])[0] || null);
+  }
+
+  function currentRole() {
+    var w = currentWorkspace();
+    return w ? w.role : '';
+  }
+
+  function roleLabel() {
+    if (me && me.platformRoles && me.platformRoles.length) {
+      return me.platformRoles.join(', ');
     }
-  };
+    var labels = {
+      TENANT_OWNER: 'Tenant Owner', TENANT_ADMIN: 'Tenant Admin',
+      OPERATIONS_MANAGER: 'Operations Manager', OPERATIONS_OPERATOR: 'Operations Operator',
+      RECONCILIATION_OPERATOR: 'Reconciliation Operator',
+      AUDITOR: 'Auditor', MERCHANT_VIEWER: 'Merchant Portal'
+    };
+    return labels[currentRole()] || currentRole() || 'Signed in';
+  }
 
-  function roleConfig() {
-    return ROLES[currentUser()] || ROLES.auditor;
+  function hasPerm(code) {
+    return !!(me && me.permissions && me.permissions.indexOf(code) !== -1);
+  }
+
+  function isMerchantViewer() {
+    return currentRole() === 'MERCHANT_VIEWER';
+  }
+
+  /* Merchants the server assigned to this viewer (empty list = none). */
+  function assignedMerchantIds() {
+    var w = currentWorkspace();
+    return (w && w.assignedMerchantIds) || [];
   }
 
   function isLoginPage() {
@@ -110,44 +121,32 @@
     if (note) note.hidden = true;
   }
 
-  function authHeader() {
-    return 'Basic ' + sessionStorage.getItem(AUTH_KEY);
-  }
-
-  function currentUser() {
-    return sessionStorage.getItem(USER_KEY) || '';
-  }
-
-  function canWrite() {
-    return currentUser() === 'operator';
-  }
-
-  function canResolve() {
-    return currentUser() === 'operator';
-  }
-
   function api(path, options) {
     options = options || {};
-    var headers = { 'Authorization': authHeader() };
+    var headers = {};
     var body;
     if (options.json !== undefined) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(options.json);
     }
     if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+    var method = options.method || 'GET';
+    if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken;
     return fetch(API + path, {
-      method: options.method || 'GET',
+      method: method,
       headers: headers,
+      credentials: 'same-origin',
       body: options.formData || body
     }).then(function (res) {
       if (res.status === 401) {
-        var err = new Error('Your login was rejected. Sign in again.');
+        var err = new Error('Your session ended. Sign in again.');
         err.unauthorized = true;
         throw err;
       }
       return res.text().then(function (text) {
         var data = null;
         try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (data && typeof data === 'object') data._status = res.status;
         if (!res.ok) {
           var message = (data && data.message) || ('Request failed with status ' + res.status);
           var error = new Error(message);
@@ -157,7 +156,7 @@
         return data;
       });
     }).catch(function (err) {
-      if (err.unauthorized) signOut('Your login was rejected. Sign in again.');
+      if (err.unauthorized && isConsolePage()) window.location.href = '/login.html';
       throw err;
     });
   }
@@ -170,7 +169,9 @@
     var map = {
       CREATED: 'chip-gray', AUTHORIZED: 'chip-blue', CAPTURED: 'chip-green',
       PARTIALLY_REFUNDED: 'chip-amber', REFUNDED: 'chip-purple', VOIDED: 'chip-gray',
-      FAILED: 'chip-red', COMPLETED: 'chip-green', OPEN: 'chip-red', RESOLVED: 'chip-green'
+      FAILED: 'chip-red', COMPLETED: 'chip-green', OPEN: 'chip-red', RESOLVED: 'chip-green',
+      PENDING: 'chip-amber', APPROVED: 'chip-green', REJECTED: 'chip-red',
+      ACTIVE: 'chip-green', SUSPENDED: 'chip-amber', DISABLED: 'chip-gray', REVOKED: 'chip-gray'
     };
     return '<span class="chip ' + (map[status] || 'chip-gray') + '">' + esc(status) + '</span>';
   }
@@ -196,53 +197,24 @@
       '</tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
-  /* ---------- merchant list: API first, localStorage only as a fallback cache ---------- */
-
-  // In-memory copy of the merchant list loaded from GET /api/v1/merchants.
-  // Null until the first successful load; while null, the localStorage cache
-  // (MERCHANTS_KEY) is the fallback, e.g. offline or against an older build
-  // that has no merchant list endpoint.
-  var apiMerchants = null;
-
-  function loadMerchants() {
-    try { return JSON.parse(localStorage.getItem(MERCHANTS_KEY) || '[]'); } catch (e) { return []; }
+  function statCard(label, value, sub) {
+    return '<div class="stat-card"><p class="stat-label">' + esc(label) + '</p><p class="stat-value">' +
+      esc(value) + '</p><p class="stat-sub">' + esc(sub) + '</p></div>';
   }
 
-  function saveMerchants(list) {
-    localStorage.setItem(MERCHANTS_KEY, JSON.stringify(list));
-  }
+  /* ---------- merchants: API only, server-scoped ---------- */
 
-  // Effective merchant list: the API-loaded list when available, otherwise
-  // the localStorage fallback cache.
   function merchantList() {
-    return apiMerchants || loadMerchants();
+    return apiMerchants || [];
   }
 
-  // Loads the merchant list from GET /api/v1/merchants (one page of up to
-  // 100) and refreshes the localStorage cache. On failure the promise still
-  // resolves, with the fallback cache, so the console keeps working.
   function fetchMerchants() {
     return api('/merchants?page=0&size=100').then(function (page) {
-      var list = (page && page.content) || [];
-      apiMerchants = list;
-      saveMerchants(list);
-      return list;
+      apiMerchants = (page && page.content) || [];
+      return apiMerchants;
     }).catch(function () {
       return merchantList();
     });
-  }
-
-  function addMerchantToIndex(m) {
-    var entry = { id: m.id, merchantCode: m.merchantCode, name: m.name };
-    if (apiMerchants && !apiMerchants.some(function (x) { return x.id === m.id; })) {
-      apiMerchants.unshift(entry);
-    }
-    var list = loadMerchants();
-    if (!list.some(function (x) { return x.id === m.id; })) {
-      list.unshift(entry);
-      saveMerchants(list);
-    }
-    return merchantList();
   }
 
   function merchantName(id) {
@@ -250,22 +222,25 @@
     return found ? found.name : shortId(id);
   }
 
-  function assignedMerchantId() {
-    return localStorage.getItem(ASSIGNMENT_KEY) || '';
-  }
+  /* For a merchant viewer, the merchant currently being viewed. The picker
+     only ever offers merchants the server assigned; the server enforces
+     the scope on every request regardless of what is picked here. */
+  var viewedMerchantId = '';
 
   function fillMerchantSelects() {
     var list = merchantList();
-    if (currentUser() === 'merchant') {
-      var assigned = assignedMerchantId();
-      list = list.filter(function (m) { return m.id === assigned; });
+    if (isMerchantViewer()) {
+      var assigned = assignedMerchantIds();
+      list = list.filter(function (m) { return assigned.indexOf(m.id) !== -1; });
+      if (!viewedMerchantId && assigned.length === 1) viewedMerchantId = assigned[0];
+      if (viewedMerchantId && assigned.indexOf(viewedMerchantId) === -1) viewedMerchantId = '';
     }
     var options = list.map(function (m) {
       return '<option value="' + esc(m.id) + '">' + esc(m.name) + ' (' + esc(m.merchantCode) + ')</option>';
     }).join('');
     ['p-merchant', 's-merchant', 'ledger-merchant'].forEach(function (id) {
       var el = document.getElementById(id);
-      if (el) el.innerHTML = options || '<option value="">No merchants saved yet</option>';
+      if (el) el.innerHTML = options || '<option value="">No merchants available</option>';
     });
     var filter = document.getElementById('p-filter-merchant');
     if (filter) {
@@ -273,45 +248,55 @@
     }
     var picker = document.getElementById('picker-merchant');
     if (picker) {
-      var all = merchantList();
-      picker.innerHTML = all.map(function (m) {
+      picker.innerHTML = list.map(function (m) {
         return '<option value="' + esc(m.id) + '">' + esc(m.name) + ' (' + esc(m.merchantCode) + ')</option>';
-      }).join('') || '<option value="">No merchants saved yet</option>';
+      }).join('') || '<option value="">No merchants assigned to you yet</option>';
+      if (viewedMerchantId) picker.value = viewedMerchantId;
     }
   }
 
-  /* ---------- login ---------- */
+  /* ---------- login / forgot password / reset / invitation ---------- */
 
-  function signOut(message) {
-    sessionStorage.removeItem(AUTH_KEY);
-    sessionStorage.removeItem(USER_KEY);
-    if (isConsolePage()) {
-      window.location.href = '/login.html';
-    } else {
-      var errEl = document.getElementById('login-error');
-      if (errEl && message) { errEl.textContent = message; errEl.hidden = false; }
-    }
+  function signOut() {
+    api('/auth/logout', { method: 'POST', json: {} })
+      .catch(function () { /* session may already be gone */ })
+      .finally(function () {
+        me = null;
+        csrfToken = null;
+        window.location.href = '/login.html';
+      });
   }
 
   function tryLogin(user, pass) {
     var btn = document.getElementById('login-btn');
     setBusy(btn, true, 'Signing in…');
-    sessionStorage.setItem(AUTH_KEY, btoa(user + ':' + pass));
-    sessionStorage.setItem(USER_KEY, user);
-    return api('/reconciliation/exceptions?size=1')
-      .then(function () {
-        window.location.href = '/console.html';
-      })
-      .catch(function (err) {
-        sessionStorage.removeItem(AUTH_KEY);
-        sessionStorage.removeItem(USER_KEY);
-        var errEl = document.getElementById('login-error');
-        if (errEl) {
-          errEl.textContent = err.status === 401 ? 'Wrong username or password.' : err.message;
-          errEl.hidden = false;
+    return fetch(API + '/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ emailOrUsername: user, password: pass })
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (!res.ok) {
+          var error = new Error((data && data.message) || 'Sign in failed.');
+          error.status = res.status;
+          throw error;
         }
-      })
-      .finally(function () { setBusy(btn, false); });
+        return data;
+      });
+    }).then(function (data) {
+      csrfToken = data.csrfToken || null;
+      me = data.me || null;
+      window.location.href = '/console.html';
+    }).catch(function (err) {
+      var errEl = document.getElementById('login-error');
+      if (errEl) {
+        errEl.textContent = err.status === 401 ? 'Wrong username or password.' : err.message;
+        errEl.hidden = false;
+      }
+    }).finally(function () { setBusy(btn, false); });
   }
 
   function initLoginPage() {
@@ -323,11 +308,26 @@
       if (userInput) userInput.value = preset;
       if (passInput) passInput.value = preset;
     }
-    if (sessionStorage.getItem(AUTH_KEY) && sessionStorage.getItem(USER_KEY)) {
-      window.location.href = '/console.html';
-      return;
+    // Reset-password flow: /login.html?token=<reset token>
+    var resetToken = params.get('token');
+    var resetBox = document.getElementById('reset-box');
+    if (resetToken && resetBox) {
+      resetBox.hidden = false;
+      document.getElementById('login-form').hidden = true;
+      var demoBox = document.querySelector('.demo-logins');
+      if (demoBox) demoBox.hidden = true;
     }
-    document.getElementById('login-form').addEventListener('submit', function (e) {
+    // Invitation flow: /login.html?invite=<invitation token>
+    var inviteToken = params.get('invite');
+    var inviteBox = document.getElementById('invite-box');
+    if (inviteToken && inviteBox) {
+      inviteBox.hidden = false;
+      document.getElementById('login-form').hidden = true;
+      var demoBox2 = document.querySelector('.demo-logins');
+      if (demoBox2) demoBox2.hidden = true;
+    }
+    var loginForm = document.getElementById('login-form');
+    if (loginForm) loginForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var user = document.getElementById('login-user').value.trim();
       var pass = document.getElementById('login-pass').value;
@@ -346,25 +346,111 @@
         tryLogin(btn.dataset.user, btn.dataset.pass);
       });
     });
+    var forgotLink = document.getElementById('forgot-link');
+    var forgotBox = document.getElementById('forgot-box');
+    if (forgotLink && forgotBox) forgotLink.addEventListener('click', function (e) {
+      e.preventDefault();
+      forgotBox.hidden = !forgotBox.hidden;
+    });
+    var forgotForm = document.getElementById('forgot-form');
+    if (forgotForm) forgotForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var email = document.getElementById('forgot-email').value.trim();
+      var note = document.getElementById('forgot-note');
+      fetch(API + '/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ email: email })
+      }).then(function () {
+        if (note) {
+          note.textContent = 'If an account exists for that email, a reset link was issued.';
+          note.hidden = false;
+        }
+      });
+    });
+    var resetForm = document.getElementById('reset-form');
+    if (resetForm) resetForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var pw = document.getElementById('reset-pass').value;
+      var errEl = document.getElementById('reset-error');
+      var note = document.getElementById('reset-note');
+      fetch(API + '/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ token: resetToken, newPassword: pw })
+      }).then(function (res) {
+        if (!res.ok) throw new Error('That reset link is invalid or expired.');
+        if (note) {
+          note.textContent = 'Password updated. Sign in with your new password.';
+          note.hidden = false;
+        }
+        resetBox.hidden = true;
+        document.getElementById('login-form').hidden = false;
+      }).catch(function (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
+      });
+    });
+    var inviteForm = document.getElementById('invite-form');
+    if (inviteForm) inviteForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var pw = document.getElementById('invite-pass').value;
+      var name = document.getElementById('invite-name').value.trim();
+      var errEl = document.getElementById('invite-error');
+      var note = document.getElementById('invite-note');
+      fetch(API + '/invitations/' + encodeURIComponent(inviteToken) + '/accept', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ password: pw, displayName: name || null })
+      }).then(function (res) {
+        if (!res.ok) throw new Error('That invitation is invalid or expired.');
+        if (note) {
+          note.textContent = 'Invitation accepted. Sign in with your new password.';
+          note.hidden = false;
+        }
+        inviteBox.hidden = true;
+        document.getElementById('login-form').hidden = false;
+      }).catch(function (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
+      });
+    });
   }
 
-  /* ---------- console shell ---------- */
+  /* ---------- console shell: tabs from /me permissions ---------- */
 
-  var sectionLoaders = {};
-  var currentSection = '';
+  function tabsForMe() {
+    var tabs = [];
+    if (hasPerm('payments.read')) tabs.push({ id: 'overview', label: 'Overview' });
+    if (hasPerm('merchants.read')) tabs.push({ id: 'merchants', label: 'Merchants' });
+    if (hasPerm('payments.read')) tabs.push({ id: 'payments', label: isMerchantViewer() ? 'Transactions' : 'Payments' });
+    if (hasPerm('ledger.read')) tabs.push({ id: 'ledger', label: isMerchantViewer() ? 'Ledger statement' : 'Ledger' });
+    if (hasPerm('settlements.read')) tabs.push({ id: 'settlements', label: 'Settlements' });
+    if (hasPerm('reconciliation.read')) tabs.push({ id: 'reconcile', label: 'Reconcile' });
+    if (hasPerm('exceptions.read')) tabs.push({ id: 'exceptions', label: 'Exceptions' });
+    if (hasPerm('refunds.read') || hasPerm('adjustments.propose')) tabs.push({ id: 'approvals', label: 'Approvals' });
+    if (hasPerm('members.read') || hasPerm('api_credentials.manage') || hasPerm('plan.read') || hasPerm('tenant.read')) tabs.push({ id: 'admin', label: 'Administration' });
+    if (hasPerm('reports.read')) tabs.push({ id: 'reports', label: 'Reports' });
+    if (hasPerm('audit.read')) tabs.push({ id: 'audit', label: 'Audit Log' });
+    if (me && me.platformRoles && me.platformRoles.length) tabs.push({ id: 'platform', label: 'Platform Console' });
+    return tabs;
+  }
 
   function buildTabs() {
     var tabsEl = document.getElementById('tabs');
     if (!tabsEl) return;
-    tabsEl.innerHTML = roleConfig().tabs.map(function (tab) {
+    tabsEl.innerHTML = tabsForMe().map(function (tab) {
       var badge = tab.id === 'exceptions' ? ' <span id="exc-badge" class="badge" hidden></span>' : '';
       return '<button type="button" class="tab" data-section="' + tab.id + '">' + esc(tab.label) + badge + '</button>';
     }).join('');
   }
 
   function showSection(name) {
-    var allowed = roleConfig().tabs.some(function (t) { return t.id === name; });
-    if (!allowed) name = roleConfig().tabs[0].id;
+    var allowed = tabsForMe().some(function (t) { return t.id === name; });
+    var tabs = tabsForMe();
+    if (!allowed) name = tabs.length ? tabs[0].id : '';
+    if (!name) return;
     currentSection = name;
     document.querySelectorAll('#tabs .tab').forEach(function (tab) {
       tab.classList.toggle('is-active', tab.dataset.section === name);
@@ -376,62 +462,78 @@
     if (sectionLoaders[name]) sectionLoaders[name]();
   }
 
-  function showApp() {
-    var role = roleConfig();
-    document.getElementById('whoami').textContent = 'Signed in as ' + currentUser() + ' (' + role.label.toLowerCase() + ')';
-    var badge = document.getElementById('role-badge');
-    badge.textContent = role.label;
-    badge.hidden = false;
-    document.querySelectorAll('.write-only').forEach(function (el) {
-      el.hidden = !canWrite();
-    });
-    updateRoleBanner();
-    buildTabs();
-    fillMerchantSelects();
-    // Load the merchant list from the API; selects and the overview refresh
-    // from it once it arrives, and keep the localStorage cache until then.
-    fetchMerchants().then(function () {
-      fillMerchantSelects();
-      updateRoleBanner();
-      if (currentSection === 'overview') sectionLoaders.overview();
-    });
-    refreshExceptionBadge();
-    showSection(role.tabs[0].id);
+  function buildWorkspaceSelector() {
+    var sel = document.getElementById('workspace-select');
+    if (!sel) return;
+    var memberships = (me && me.memberships) || [];
+    if (memberships.length <= 1) { sel.hidden = true; return; }
+    sel.hidden = false;
+    var label = document.getElementById('workspace-label');
+    if (label) label.hidden = false;
+    sel.innerHTML = memberships.map(function (w) {
+      return '<option value="' + esc(w.tenantId) + '">' + esc(w.tenantName) + ' (' + esc(w.role) + ')</option>';
+    }).join('');
+    sel.value = me.currentTenantId || '';
   }
 
-  function updateRoleBanner() {
+  function showApp() {
+    document.getElementById('whoami').textContent =
+      'Signed in as ' + me.username + ' (' + roleLabel().toLowerCase() + ')';
+    var badge = document.getElementById('role-badge');
+    badge.textContent = roleLabel();
+    badge.hidden = false;
     var banner = document.getElementById('role-banner');
-    if (!banner) return;
-    var role = roleConfig();
-    if (currentUser() === 'merchant') {
-      var assigned = assignedMerchantId();
-      if (assigned) {
-        banner.innerHTML = 'Merchant Portal — showing data for <strong>' + esc(merchantName(assigned)) +
-          '</strong>. <button type="button" class="btn btn-ghost btn-sm" id="switch-merchant">Switch merchant</button>';
+    if (banner) {
+      if (isMerchantViewer()) {
+        var assigned = assignedMerchantIds();
+        banner.innerHTML = assigned.length
+          ? 'Merchant Portal — the server shows you only your assigned merchant(s). Pick one below to view it.'
+          : 'Merchant Portal — no merchants are assigned to you yet. Ask your workspace admin to assign one.';
         banner.hidden = false;
-        return;
+      } else if (currentRole() === 'AUDITOR') {
+        banner.textContent = 'You are signed in as auditor. This view is read only.';
+        banner.hidden = false;
+      } else {
+        banner.hidden = true;
       }
-      banner.hidden = true;
-      return;
     }
-    if (role.banner) {
-      banner.textContent = role.banner;
-      banner.hidden = false;
-    } else {
-      banner.hidden = true;
-    }
+    buildWorkspaceSelector();
+    buildTabs();
+    fillMerchantSelects();
+    fetchMerchants().then(function () {
+      fillMerchantSelects();
+      if (currentSection === 'overview') sectionLoaders.overview();
+    });
+    if (hasPerm('exceptions.read')) refreshExceptionBadge();
+    showSection(tabsForMe().length ? tabsForMe()[0].id : 'overview');
+  }
+
+  function switchWorkspace(tenantId) {
+    api('/auth/workspace', { method: 'POST', json: { tenantId: tenantId } })
+      .then(function (freshMe) {
+        me = freshMe;
+        viewedMerchantId = '';
+        apiMerchants = null;
+        showApp();
+        showNote('Switched workspace.');
+      })
+      .catch(function (err) { showError(err.message); });
   }
 
   function initConsolePage() {
-    if (!sessionStorage.getItem(AUTH_KEY) || !sessionStorage.getItem(USER_KEY)) {
-      window.location.href = '/login.html';
-      return;
-    }
-    api('/reconciliation/exceptions?size=1')
-      .then(showApp)
+    api('/me')
+      .then(function (data) {
+        me = data;
+        showApp();
+      })
       .catch(function () { window.location.href = '/login.html'; });
 
-    document.getElementById('logout-btn').addEventListener('click', function () { signOut(); });
+    document.getElementById('logout-btn').addEventListener('click', signOut);
+
+    var wsSel = document.getElementById('workspace-select');
+    if (wsSel) wsSel.addEventListener('change', function () {
+      if (wsSel.value) switchWorkspace(wsSel.value);
+    });
 
     document.getElementById('tabs').addEventListener('click', function (e) {
       var tab = e.target.closest('.tab');
@@ -445,17 +547,6 @@
       });
     });
 
-    var banner = document.getElementById('role-banner');
-    if (banner) {
-      banner.addEventListener('click', function (e) {
-        if (e.target && e.target.id === 'switch-merchant') {
-          localStorage.removeItem(ASSIGNMENT_KEY);
-          updateRoleBanner();
-          showSection('overview');
-        }
-      });
-    }
-
     bindSectionForms();
   }
 
@@ -466,9 +557,15 @@
     var recent = document.getElementById('overview-recent');
     var picker = document.getElementById('merchant-picker');
     var title = document.getElementById('overview-title');
-    if (currentUser() === 'merchant') {
-      var assigned = assignedMerchantId();
-      if (!assigned) {
+    if (isMerchantViewer()) {
+      var assigned = assignedMerchantIds();
+      if (!assigned.length) {
+        if (picker) picker.hidden = true;
+        cards.innerHTML = emptyState('No merchants assigned', 'Ask your workspace admin to assign a merchant to you.');
+        recent.innerHTML = '';
+        return;
+      }
+      if (assigned.length > 1 && !viewedMerchantId) {
         if (picker) picker.hidden = false;
         if (title) title.textContent = 'Overview';
         cards.innerHTML = '';
@@ -476,20 +573,20 @@
         return;
       }
       if (picker) picker.hidden = true;
-      if (title) title.textContent = 'Overview — ' + merchantName(assigned);
+      if (title) title.textContent = 'Overview — ' + merchantName(viewedMerchantId);
     } else {
       if (picker) picker.hidden = true;
       if (title) title.textContent = 'Overview';
     }
     cards.innerHTML = '<div class="stat-card"><p class="stat-label">Loading</p><p class="stat-value">…</p></div>';
     recent.innerHTML = '';
-    var scoped = currentUser() === 'merchant' && assignedMerchantId();
+    var scoped = isMerchantViewer() && viewedMerchantId;
     var paymentsQuery = scoped
-      ? '/payments?merchantId=' + assignedMerchantId() + '&page=0&size=100'
+      ? '/payments?merchantId=' + viewedMerchantId + '&page=0&size=100'
       : '/payments?page=0&size=100';
     Promise.all([
       api(paymentsQuery),
-      api('/reconciliation/exceptions?status=OPEN&size=1')
+      hasPerm('exceptions.read') ? api('/reconciliation/exceptions?status=OPEN&size=1') : Promise.resolve({ totalElements: 0 })
     ]).then(function (results) {
       var payments = results[0].content || [];
       var openTotal = results[1].totalElements || 0;
@@ -507,7 +604,7 @@
           statCard('Payments', payments.length, 'in total');
       } else {
         cards.innerHTML =
-          statCard('Merchants', merchantList().length, apiMerchants ? 'loaded from the server' : 'from this browser\'s saved list') +
+          statCard('Merchants', merchantList().length, 'loaded from the server') +
           statCard('Payments', payments.length, settled.length + ' captured or refunded') +
           statCard('Captured volume', rupees(captured), 'gross, all payments') +
           statCard('Merchant payable', rupees(payable), openTotal + ' open exceptions');
@@ -527,17 +624,12 @@
     }).catch(function (err) { showError(err.message); });
   };
 
-  function statCard(label, value, sub) {
-    return '<div class="stat-card"><p class="stat-label">' + esc(label) + '</p><p class="stat-value">' +
-      esc(value) + '</p><p class="stat-sub">' + esc(sub) + '</p></div>';
-  }
-
   /* ---------- merchants ---------- */
 
   sectionLoaders.merchants = function () {
+    var form = document.querySelector('#section-merchants .write-only');
+    if (form) form.hidden = !hasPerm('merchants.create');
     renderMerchantList();
-    // Refresh the list from the API; the cached list above renders first so
-    // the section is never blank while the request is in flight.
     fetchMerchants().then(function () {
       renderMerchantList();
       fillMerchantSelects();
@@ -546,10 +638,16 @@
 
   function renderMerchantList() {
     var list = merchantList();
+    if (isMerchantViewer()) {
+      var assigned = assignedMerchantIds();
+      list = list.filter(function (m) { return assigned.indexOf(m.id) !== -1; });
+    }
     var box = document.getElementById('merchant-list');
     if (!box) return;
     if (!list.length) {
-      box.innerHTML = emptyState('No merchants yet', 'Create one with the form, or register one by ID.');
+      box.innerHTML = emptyState('No merchants yet', isMerchantViewer()
+        ? 'No merchants are assigned to you yet.'
+        : 'Create one with the form above.');
       return;
     }
     box.innerHTML = tableHtml(
@@ -568,9 +666,11 @@
   sectionLoaders.payments = function () {
     fillMerchantSelects();
     var wrap = document.getElementById('p-filter-merchant-wrap');
-    if (wrap) wrap.hidden = currentUser() === 'merchant';
+    if (wrap) wrap.hidden = isMerchantViewer();
     var title = document.getElementById('payments-title');
-    if (title) title.textContent = currentUser() === 'merchant' ? 'Transactions' : 'Payments';
+    if (title) title.textContent = isMerchantViewer() ? 'Transactions' : 'Payments';
+    var form = document.querySelector('#section-payments .write-only');
+    if (form) form.hidden = !hasPerm('payments.create');
     loadPayments();
   };
 
@@ -578,8 +678,8 @@
     var box = document.getElementById('payment-list');
     if (!box) return;
     var status = document.getElementById('p-filter-status').value;
-    var merchantId = currentUser() === 'merchant'
-      ? assignedMerchantId()
+    var merchantId = isMerchantViewer()
+      ? viewedMerchantId
       : document.getElementById('p-filter-merchant').value;
     var query = '?page=0&size=50' + (status ? '&status=' + status : '') + (merchantId ? '&merchantId=' + merchantId : '');
     box.innerHTML = '<div class="empty"><p class="caption-2">Loading payments…</p></div>';
@@ -600,16 +700,20 @@
 
   function paymentRow(p) {
     var actions = '';
-    if (canWrite()) {
-      if (p.status === 'CREATED') {
-        actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="authorize" data-id="' + p.id + '">Authorize</button>';
-        actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '">Void</button>';
-      } else if (p.status === 'AUTHORIZED') {
-        actions += '<button class="btn btn-primary btn-sm" type="button" data-act="capture" data-id="' + p.id + '" data-amount="' + p.amountPaise + '">Capture</button>';
-        actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '">Void</button>';
-      } else if (p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED') {
-        actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="refund" data-id="' + p.id + '" data-amount="' + p.refundablePaise + '">Refund</button>';
-      }
+    if (p.status === 'CREATED' && hasPerm('payments.authorize')) {
+      actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="authorize" data-id="' + p.id + '">Authorize</button>';
+    }
+    if (p.status === 'CREATED' && hasPerm('payments.void')) {
+      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '">Void</button>';
+    }
+    if (p.status === 'AUTHORIZED' && hasPerm('payments.capture')) {
+      actions += '<button class="btn btn-primary btn-sm" type="button" data-act="capture" data-id="' + p.id + '" data-amount="' + p.amountPaise + '">Capture</button>';
+    }
+    if (p.status === 'AUTHORIZED' && hasPerm('payments.void')) {
+      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '">Void</button>';
+    }
+    if ((p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED') && hasPerm('refunds.request')) {
+      actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="refund" data-id="' + p.id + '" data-amount="' + p.refundablePaise + '">Refund</button>';
     }
     return '<tr><td class="mono">' + esc(p.merchantReference) + '</td><td>' + esc(merchantName(p.merchantId)) +
       '</td><td>' + statusChip(p.status) + '</td><td class="num">' + rupees(p.amountPaise) +
@@ -623,9 +727,9 @@
   sectionLoaders.ledger = function () {
     fillMerchantSelects();
     var title = document.getElementById('ledger-title');
-    if (title) title.textContent = currentUser() === 'merchant' ? 'Ledger statement' : 'Ledger';
-    if (currentUser() === 'merchant' && assignedMerchantId()) {
-      loadLedger(assignedMerchantId(), document.getElementById('ledger-view'));
+    if (title) title.textContent = isMerchantViewer() ? 'Ledger statement' : 'Ledger';
+    if (isMerchantViewer() && viewedMerchantId) {
+      loadLedger(viewedMerchantId, document.getElementById('ledger-view'));
     }
   };
 
@@ -664,6 +768,8 @@
 
   sectionLoaders.settlements = function () {
     fillMerchantSelects();
+    var form = document.querySelector('#section-settlements .write-only');
+    if (form) form.hidden = !hasPerm('settlements.create');
   };
 
   function renderSettlement(s) {
@@ -727,7 +833,7 @@
           ['Type', 'Severity', 'Status', 'Description', 'Notes', 'Actions'],
           list.map(function (ex) {
             var resolve = '';
-            if (canResolve() && ex.status === 'OPEN') {
+            if (hasPerm('exceptions.approve_resolution') && ex.status === 'OPEN') {
               resolve = '<button class="btn btn-secondary btn-sm" type="button" data-resolve="' + ex.id + '">Resolve</button>';
             }
             return '<tr><td>' + esc(ex.type) + '</td><td>' + esc(ex.severity) + '</td><td>' + statusChip(ex.status) +
@@ -751,13 +857,287 @@
       .catch(function () { badge.hidden = true; });
   }
 
+  /* ---------- approvals (maker-checker) ---------- */
+
+  sectionLoaders.approvals = function () {
+    loadApprovals();
+    var propose = document.getElementById('adjustment-propose-card');
+    if (propose) propose.hidden = !hasPerm('adjustments.propose');
+  };
+
+  function loadApprovals() {
+    var refundBox = document.getElementById('refund-approvals');
+    var adjBox = document.getElementById('adjustment-list');
+    if (refundBox) {
+      refundBox.innerHTML = '<div class="empty"><p class="caption-2">Loading…</p></div>';
+      api('/refunds/approvals?status=PENDING').then(function (list) {
+        if (!list.length) {
+          refundBox.innerHTML = emptyState('No pending refund approvals', 'Refunds above the tenant threshold wait here for a second manager.');
+          return;
+        }
+        refundBox.innerHTML = tableHtml(['Payment', 'Amount', 'Requested by', 'Status', 'Actions'],
+          list.map(function (a) {
+            var decide = '';
+            if (hasPerm('refunds.approve')) {
+              decide = '<button class="btn btn-primary btn-sm" type="button" data-refund-approve="' + a.id + '">Approve</button>' +
+                ' <button class="btn btn-ghost btn-sm" type="button" data-refund-reject="' + a.id + '">Reject</button>';
+            }
+            return '<tr><td class="mono">' + esc(shortId(a.paymentId)) + '…</td><td class="num">' + rupees(a.amountPaise) +
+              '</td><td>' + esc(a.requestedByEmail || '') + '</td><td>' + statusChip(a.status) +
+              '</td><td><div class="row-actions">' + (decide || '<span class="caption-2 muted">Awaiting a manager</span>') + '</div></td></tr>';
+          }).join(''));
+      }).catch(function (err) { showError(err.message); });
+    }
+    if (adjBox) {
+      adjBox.innerHTML = '<div class="empty"><p class="caption-2">Loading…</p></div>';
+      api('/adjustments?status=PENDING').then(function (list) {
+        if (!list.length) {
+          adjBox.innerHTML = emptyState('No pending adjustments', 'Propose an adjustment below; a different manager approves it.');
+          return;
+        }
+        adjBox.innerHTML = tableHtml(['Merchant', 'Amount', 'Direction', 'Reason', 'Proposed by', 'Status', 'Actions'],
+          list.map(function (a) {
+            var decide = '';
+            if (hasPerm('adjustments.approve')) {
+              decide = '<button class="btn btn-primary btn-sm" type="button" data-adj-approve="' + a.id + '">Approve</button>' +
+                ' <button class="btn btn-ghost btn-sm" type="button" data-adj-reject="' + a.id + '">Reject</button>';
+            }
+            return '<tr><td>' + esc(merchantName(a.merchantId)) + '</td><td class="num">' + rupees(a.amountPaise) +
+              '</td><td>' + esc(a.direction) + '</td><td>' + esc(a.reason) + '</td><td>' + esc(a.proposedByEmail || '') +
+              '</td><td>' + statusChip(a.status) +
+              '</td><td><div class="row-actions">' + (decide || '<span class="caption-2 muted">Awaiting a manager</span>') + '</div></td></tr>';
+          }).join(''));
+      }).catch(function (err) { showError(err.message); });
+    }
+  }
+
+  /* ---------- administration ---------- */
+
+  function fillAdminSelects() {
+    var options = merchantList().map(function (m) {
+      return '<option value="' + esc(m.id) + '">' + esc(m.name) + ' (' + esc(m.merchantCode) + ')</option>';
+    }).join('');
+    ['cred-merchant', 'adj-merchant'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = options || '<option value="">No merchants available</option>';
+    });
+    var inviteBox = document.getElementById('invite-merchants');
+    if (inviteBox) {
+      inviteBox.innerHTML = merchantList().map(function (m) {
+        return '<label class="field-inline"><input type="checkbox" value="' + esc(m.id) + '"> ' +
+          esc(m.name) + ' (' + esc(m.merchantCode) + ')</label>';
+      }).join(' ') || '<span class="caption-2 muted">No merchants yet.</span>';
+    }
+  }
+
+  sectionLoaders.admin = function () {
+    var tenantId = me.currentTenantId;
+    if (!tenantId) return;
+    fillAdminSelects();
+    fetchMerchants().then(fillAdminSelects);
+    loadMembers(tenantId);
+    loadInvitations(tenantId);
+    loadApiCredentials(tenantId);
+    loadPlan(tenantId);
+    loadTenantSettings(tenantId);
+    var inviteCard = document.getElementById('admin-invite-card');
+    if (inviteCard) inviteCard.hidden = !hasPerm('members.invite');
+    var credCard = document.getElementById('admin-credentials-card');
+    if (credCard) credCard.hidden = !hasPerm('api_credentials.manage');
+  };
+
+  function loadMembers(tenantId) {
+    var box = document.getElementById('member-list');
+    if (!box) return;
+    api('/tenants/' + tenantId + '/members').then(function (list) {
+      if (!list.length) {
+        box.innerHTML = emptyState('No members yet', 'Invite someone to join this workspace.');
+        return;
+      }
+      box.innerHTML = tableHtml(['User', 'Role', 'Status', 'Assigned merchants', 'Actions'],
+        list.map(function (m) {
+          var actions = '';
+          if (hasPerm('members.update_role')) {
+            actions += '<select class="member-role" data-membership="' + m.membershipId + '">' +
+              ['TENANT_OWNER', 'TENANT_ADMIN', 'OPERATIONS_MANAGER', 'OPERATIONS_OPERATOR',
+               'RECONCILIATION_OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER'].map(function (r) {
+                return '<option' + (r === m.role ? ' selected' : '') + '>' + r + '</option>';
+              }).join('') + '</select> ';
+          }
+          if (hasPerm('members.disable')) {
+            actions += '<button class="btn btn-ghost btn-sm" type="button" data-member-disable="' + m.membershipId + '" data-status="' + m.status + '">' +
+              (m.status === 'ACTIVE' ? 'Disable' : 'Enable') + '</button> ';
+          }
+          if (hasPerm('members.disable')) {
+            actions += '<button class="btn btn-ghost btn-sm" type="button" data-member-revoke="' + m.membershipId + '">Revoke</button>';
+          }
+          return '<tr><td>' + esc(m.displayName || m.username) + '<br><span class="caption-2 muted">' + esc(m.email) + '</span></td>' +
+            '<td>' + esc(m.role) + '</td><td>' + statusChip(m.status) + '</td>' +
+            '<td>' + (m.assignedMerchantIds || []).map(function (id) { return esc(merchantName(id)); }).join(', ') + '</td>' +
+            '<td><div class="row-actions">' + (actions || '<span class="caption-2 muted">—</span>') + '</div></td></tr>';
+        }).join(''));
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  function loadInvitations(tenantId) {
+    var box = document.getElementById('invitation-list');
+    if (!box) return;
+    api('/tenants/' + tenantId + '/invitations').then(function (list) {
+      if (!list.length) { box.innerHTML = emptyState('No invitations', 'Pending invitations show up here.'); return; }
+      box.innerHTML = tableHtml(['Email', 'Role', 'Status', 'Expires', 'Actions'],
+        list.map(function (inv) {
+          var resend = '';
+          if (hasPerm('members.invite') && inv.status === 'PENDING') {
+            resend = '<button class="btn btn-secondary btn-sm" type="button" data-invite-resend="' + inv.id + '">Resend</button>';
+          }
+          return '<tr><td>' + esc(inv.email) + '</td><td>' + esc(inv.role) + '</td><td>' + statusChip(inv.status) +
+            '</td><td class="mono">' + esc(inv.expiresAt || '') + '</td><td>' + (resend || '—') + '</td></tr>';
+        }).join(''));
+    }).catch(function () { /* invitations list is admin-only; ignore */ });
+  }
+
+  function loadApiCredentials(tenantId) {
+    var box = document.getElementById('credential-list');
+    if (!box) return;
+    api('/tenants/' + tenantId + '/api-credentials').then(function (list) {
+      if (!list.length) {
+        box.innerHTML = emptyState('No API credentials', 'Create one to let a merchant system call the API with Basic auth.');
+        return;
+      }
+      box.innerHTML = tableHtml(['Name', 'Public ID', 'Scopes', 'Status', 'Last used', 'Actions'],
+        list.map(function (c) {
+          return '<tr><td>' + esc(c.name) + '</td><td class="mono">' + esc(c.publicId) + '</td><td>' + esc(c.scopes || '') +
+            '</td><td>' + statusChip(c.status) + '</td><td>' + esc(c.lastUsedAt || '—') +
+            '</td><td><button class="btn btn-ghost btn-sm" type="button" data-cred-revoke="' + c.id + '">Revoke</button></td></tr>';
+        }).join(''));
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  function loadPlan(tenantId) {
+    var box = document.getElementById('plan-view');
+    if (!box) return;
+    api('/tenants/' + tenantId + '/plan').then(function (plan) {
+      box.innerHTML = '<dl class="kv"><dt>Plan</dt><dd>' + esc(plan.planCode) + '</dd>' +
+        '<dt>Merchants</dt><dd>' + plan.merchantCount + ' of ' + (plan.maxMerchants || '—') + '</dd>' +
+        '<dt>Users</dt><dd>' + plan.userCount + ' of ' + (plan.maxUsers || '—') + '</dd>' +
+        '<dt>Max import rows</dt><dd>' + (plan.maxImportRows || '—') + '</dd>' +
+        '<dt>Monthly transaction limit</dt><dd>' + (plan.monthlyTransactionLimit || '—') + '</dd></dl>' +
+        '<p class="caption-2 muted">No billing in this version. Plan limits are metadata only.</p>';
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  function loadTenantSettings(tenantId) {
+    api('/tenants/' + tenantId).then(function (t) {
+      var name = document.getElementById('tenant-name');
+      var tz = document.getElementById('tenant-timezone');
+      var email = document.getElementById('tenant-email');
+      var threshold = document.getElementById('tenant-threshold');
+      if (name) name.value = t.name || '';
+      if (tz) tz.value = t.timezone || '';
+      if (email) email.value = t.contactEmail || '';
+      if (threshold) threshold.value = (t.refundApprovalThresholdPaise || 0) / 100;
+      var form = document.getElementById('tenant-settings-form');
+      if (form) form.hidden = !hasPerm('tenant.update');
+    }).catch(function () { /* settings are admin-only */ });
+  }
+
+  /* ---------- reports ---------- */
+
+  sectionLoaders.reports = function () {
+    var box = document.getElementById('report-summary');
+    if (!box) return;
+    api('/tenants/' + me.currentTenantId + '/reports/summary').then(function (r) {
+      box.innerHTML = '<div class="stat-grid">' +
+        statCard('Captured gross', rupees(r.capturedGrossPaise), r.paymentsCount + ' payments') +
+        statCard('Fees', rupees(r.feePaise), '2 percent on captures') +
+        statCard('Merchant payable', rupees(r.merchantPayablePaise), r.merchantsCount + ' merchants') +
+        statCard('Open exceptions', String(r.openExceptions), 'need attention') +
+        statCard('Settled', rupees(r.settlementsCompletedPaise), 'completed settlements') +
+        '</div>';
+    }).catch(function (err) { showError(err.message); });
+  };
+
+  /* ---------- audit log ---------- */
+
+  sectionLoaders.audit = function () {
+    loadAuditLog();
+  };
+
+  function loadAuditLog() {
+    var box = document.getElementById('audit-list');
+    if (!box) return;
+    api('/tenants/' + me.currentTenantId + '/audit-events?page=0&size=50').then(function (page) {
+      var list = page.content || [];
+      if (!list.length) {
+        box.innerHTML = emptyState('No audit events yet', 'Role changes, invitations, approvals and denied access attempts are recorded here.');
+        return;
+      }
+      box.innerHTML = tableHtml(['When', 'Actor', 'Action', 'Entity', 'Outcome', 'Details'],
+        list.map(function (e) {
+          return '<tr><td class="mono">' + esc(e.createdAt || '') + '</td><td>' + esc(e.actor || '') +
+            '</td><td>' + esc(e.action) + '</td><td>' + esc(e.entityType || '') + ' ' + esc(shortId(e.entityId)) +
+            '</td><td>' + statusChip(e.outcome) + '</td><td>' + esc(e.details || '') + '</td></tr>';
+        }).join(''));
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  /* ---------- platform console ---------- */
+
+  sectionLoaders.platform = function () {
+    loadPlatformTenants();
+    loadPlatformHealth();
+    loadPlatformAudit();
+  };
+
+  function loadPlatformTenants() {
+    var box = document.getElementById('platform-tenant-list');
+    if (!box) return;
+    api('/platform/tenants').then(function (list) {
+      if (!list.length) { box.innerHTML = emptyState('No tenants', ''); return; }
+      box.innerHTML = tableHtml(['Tenant', 'Slug', 'Status', 'Threshold', 'Actions'],
+        list.map(function (t) {
+          var toggle = '';
+          if (hasPerm('platform.tenants.manage')) {
+            toggle = '<button class="btn btn-ghost btn-sm" type="button" data-platform-status="' + t.id +
+              '" data-status="' + t.status + '">' + (t.status === 'ACTIVE' ? 'Suspend' : 'Activate') + '</button>';
+          }
+          return '<tr><td>' + esc(t.name) + '</td><td class="mono">' + esc(t.slug) + '</td><td>' + statusChip(t.status) +
+            '</td><td class="num">' + rupees(t.refundApprovalThresholdPaise) + '</td><td>' + (toggle || '—') + '</td></tr>';
+        }).join(''));
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  function loadPlatformHealth() {
+    var box = document.getElementById('platform-health');
+    if (!box) return;
+    api('/platform/health').then(function (h) {
+      box.innerHTML = '<dl class="kv">' + Object.keys(h).map(function (k) {
+        return '<dt>' + esc(k) + '</dt><dd>' + esc(typeof h[k] === 'object' ? JSON.stringify(h[k]) : String(h[k])) + '</dd>';
+      }).join('') + '</dl>';
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  function loadPlatformAudit() {
+    var box = document.getElementById('platform-audit-list');
+    if (!box) return;
+    api('/platform/audit?page=0&size=20').then(function (page) {
+      var list = page.content || [];
+      if (!list.length) { box.innerHTML = emptyState('No platform audit events', ''); return; }
+      box.innerHTML = tableHtml(['When', 'Actor', 'Action', 'Outcome', 'Details'],
+        list.map(function (e) {
+          return '<tr><td class="mono">' + esc(e.createdAt || '') + '</td><td>' + esc(e.actor || '') +
+            '</td><td>' + esc(e.action) + '</td><td>' + statusChip(e.outcome) + '</td><td>' + esc(e.details || '') + '</td></tr>';
+        }).join(''));
+    }).catch(function (err) { showError(err.message); });
+  }
+
   /* ---------- form bindings (console page only) ---------- */
 
   function bindSectionForms() {
     var merchantForm = document.getElementById('merchant-form');
     if (merchantForm) merchantForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (!canWrite()) { showError('Your login is read only. Sign in as operator to create merchants.'); return; }
+      if (!hasPerm('merchants.create')) { showError('Your role cannot create merchants.'); return; }
       var code = document.getElementById('m-code').value.trim();
       var name = document.getElementById('m-name').value.trim();
       var email = document.getElementById('m-email').value.trim();
@@ -766,34 +1146,20 @@
       setBusy(btn, true, 'Creating…');
       api('/merchants', { method: 'POST', json: { merchantCode: code, name: name, email: email || null } })
         .then(function (m) {
-          addMerchantToIndex(m);
-          fillMerchantSelects();
-          renderMerchantList();
-          showNote('Merchant ' + m.name + ' created.');
-          e.target.reset();
+          apiMerchants = null;
+          return fetchMerchants().then(function () {
+            fillMerchantSelects();
+            renderMerchantList();
+            showNote('Merchant ' + m.name + ' created.');
+            e.target.reset();
+          });
         })
         .catch(function (err) { showError(err.message); })
         .finally(function () { setBusy(btn, false); });
     });
 
-    var byIdForm = document.getElementById('merchant-by-id-form');
-    if (byIdForm) byIdForm.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var id = document.getElementById('m-by-id').value.trim();
-      if (!id) return;
-      api('/merchants/' + encodeURIComponent(id))
-        .then(function (m) {
-          addMerchantToIndex(m);
-          fillMerchantSelects();
-          renderMerchantList();
-          showNote('Merchant ' + m.name + ' added to your saved list.');
-          e.target.reset();
-        })
-        .catch(function (err) { showError(err.message); });
-    });
-
-    var merchantList = document.getElementById('merchant-list');
-    if (merchantList) merchantList.addEventListener('click', function (e) {
+    var merchantListEl = document.getElementById('merchant-list');
+    if (merchantListEl) merchantListEl.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-ledger]');
       if (!btn) return;
       loadLedger(btn.dataset.ledger, document.getElementById('merchant-ledger-view'));
@@ -804,15 +1170,33 @@
       e.preventDefault();
       var id = document.getElementById('picker-merchant').value;
       if (!id) { showError('Pick a merchant first.'); return; }
-      localStorage.setItem(ASSIGNMENT_KEY, id);
-      updateRoleBanner();
+      viewedMerchantId = id;
+      updateMerchantBanner();
       showSection('overview');
     });
+
+    function updateMerchantBanner() {
+      var banner = document.getElementById('role-banner');
+      if (!banner || !isMerchantViewer()) return;
+      banner.innerHTML = 'Merchant Portal — showing data for <strong>' + esc(merchantName(viewedMerchantId)) +
+        '</strong>. <button type="button" class="btn btn-ghost btn-sm" id="switch-merchant">Switch merchant</button>';
+      banner.hidden = false;
+    }
+
+    var banner = document.getElementById('role-banner');
+    if (banner) {
+      banner.addEventListener('click', function (e) {
+        if (e.target && e.target.id === 'switch-merchant') {
+          viewedMerchantId = '';
+          showSection('overview');
+        }
+      });
+    }
 
     var paymentForm = document.getElementById('payment-form');
     if (paymentForm) paymentForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (!canWrite()) { showError('Your login is read only. Sign in as operator to create payments.'); return; }
+      if (!hasPerm('payments.create')) { showError('Your role cannot create payments.'); return; }
       var merchantId = document.getElementById('p-merchant').value;
       var ref = document.getElementById('p-ref').value.trim();
       var amount = document.getElementById('p-amount').value;
@@ -885,22 +1269,26 @@
         }).then(function (p) {
           showNote('Refunded ' + rupees(p.refundedPaise) + ' in total on this payment.');
           loadPayments();
-        }).catch(function (err) { showError(err.message); })
-          .finally(function () { setBusy(btn, false); });
+        }).catch(function (err) {
+          // 202: the refund is above the approval threshold and waits for
+          // a second manager. That is a normal outcome, not an error.
+          if (err.status === 202) { showNote(err.message); loadPayments(); }
+          else { showError(err.message); }
+        }).finally(function () { setBusy(btn, false); });
       }
     });
 
     var ledgerLoad = document.getElementById('ledger-load');
     if (ledgerLoad) ledgerLoad.addEventListener('click', function () {
       var id = document.getElementById('ledger-merchant').value;
-      if (!id) { showError('Save a merchant first, then pick it here.'); return; }
+      if (!id) { showError('Pick a merchant first.'); return; }
       loadLedger(id, document.getElementById('ledger-view'));
     });
 
     var settlementForm = document.getElementById('settlement-form');
     if (settlementForm) settlementForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (!canWrite()) { showError('Your login is read only. Sign in as operator to build settlements.'); return; }
+      if (!hasPerm('settlements.create')) { showError('Your role cannot build settlements.'); return; }
       var merchantId = document.getElementById('s-merchant').value;
       var start = document.getElementById('s-start').value;
       var end = document.getElementById('s-end').value;
@@ -931,7 +1319,7 @@
     var importForm = document.getElementById('import-form');
     if (importForm) importForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (!canWrite()) { showError('Your login is read only. Sign in as operator to import statements.'); return; }
+      if (!hasPerm('reconciliation.import')) { showError('Your role cannot import statements.'); return; }
       var file = document.getElementById('import-file').files[0];
       if (!file) { showError('Choose a CSV file first.'); return; }
       var btn = document.getElementById('import-submit');
@@ -985,13 +1373,193 @@
       setBusy(btn, true, 'Resolving…');
       api('/reconciliation/exceptions/' + btn.dataset.resolve + '/resolve', {
         method: 'POST',
-        json: { resolutionNotes: notes.trim(), assignedTo: currentUser() }
+        json: { resolutionNotes: notes.trim(), assignedTo: me.username }
       }).then(function () {
         showNote('Exception resolved.');
         loadExceptions();
         refreshExceptionBadge();
       }).catch(function (err) { showError(err.message); })
         .finally(function () { setBusy(btn, false); });
+    });
+
+    /* ---- approvals ---- */
+    var approvalsBox = document.getElementById('section-approvals');
+    if (approvalsBox) approvalsBox.addEventListener('click', function (e) {
+      var approveBtn = e.target.closest('[data-refund-approve],[data-adj-approve]');
+      var rejectBtn = e.target.closest('[data-refund-reject],[data-adj-reject]');
+      var btn = approveBtn || rejectBtn;
+      if (!btn) return;
+      var reason = prompt('Reason (required):');
+      if (reason === null || !reason.trim()) { showError('A reason is required.'); return; }
+      var isRefund = !!btn.dataset.refundApprove || !!btn.dataset.refundReject;
+      var id = btn.dataset.refundApprove || btn.dataset.refundReject || btn.dataset.adjApprove || btn.dataset.adjReject;
+      var path = isRefund
+        ? '/refunds/approvals/' + id + (approveBtn ? '/approve' : '/reject')
+        : '/adjustments/' + id + (approveBtn ? '/approve' : '/reject');
+      setBusy(btn, true, 'Working…');
+      api(path, { method: 'POST', json: { reason: reason.trim() } })
+        .then(function () {
+          showNote(approveBtn ? 'Approved.' : 'Rejected.');
+          loadApprovals();
+        })
+        .catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(btn, false); });
+    });
+
+    var adjForm = document.getElementById('adjustment-form');
+    if (adjForm) adjForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (!hasPerm('adjustments.propose')) { showError('Your role cannot propose adjustments.'); return; }
+      var merchantId = document.getElementById('adj-merchant').value;
+      var amount = document.getElementById('adj-amount').value;
+      var direction = document.getElementById('adj-direction').value;
+      var reason = document.getElementById('adj-reason').value.trim();
+      if (!merchantId || !amount || !reason) { showError('Merchant, amount and reason are required.'); return; }
+      var btn = document.getElementById('adj-submit');
+      setBusy(btn, true, 'Proposing…');
+      api('/adjustments', {
+        method: 'POST',
+        json: { merchantId: merchantId, amountPaise: toPaise(amount), direction: direction, reason: reason }
+      }).then(function () {
+        showNote('Adjustment proposed. A different manager must approve it before it posts.');
+        e.target.reset();
+        loadApprovals();
+      }).catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(btn, false); });
+    });
+
+    /* ---- administration ---- */
+    var inviteForm = document.getElementById('invite-form');
+    if (inviteForm) inviteForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var email = document.getElementById('invite-email').value.trim();
+      var role = document.getElementById('invite-role').value;
+      var merchantIds = Array.from(document.querySelectorAll('#invite-merchants input:checked'))
+        .map(function (cb) { return cb.value; });
+      if (!email || !role) { showError('Email and role are required.'); return; }
+      var btn = document.getElementById('invite-submit');
+      setBusy(btn, true, 'Inviting…');
+      api('/tenants/' + me.currentTenantId + '/invitations', {
+        method: 'POST',
+        json: { email: email, role: role, merchantIds: merchantIds }
+      }).then(function (created) {
+        showNote('Invitation sent to ' + email + '.');
+        if (created.acceptUrl) {
+          var box = document.getElementById('invite-accept-url');
+          if (box) {
+            box.innerHTML = 'Accept link (demo only — normally emailed): <a href="' + esc(created.acceptUrl) + '">' + esc(created.acceptUrl) + '</a>';
+            box.hidden = false;
+          }
+        }
+        e.target.reset();
+        loadInvitations(me.currentTenantId);
+      }).catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(btn, false); });
+    });
+
+    var memberList = document.getElementById('member-list');
+    if (memberList) {
+      memberList.addEventListener('change', function (e) {
+        var sel = e.target.closest('.member-role');
+        if (!sel) return;
+        api('/tenants/' + me.currentTenantId + '/members/' + sel.dataset.membership, {
+          method: 'PATCH',
+          json: { role: sel.value }
+        }).then(function () {
+          showNote('Role updated.');
+          loadMembers(me.currentTenantId);
+        }).catch(function (err) { showError(err.message); loadMembers(me.currentTenantId); });
+      });
+      memberList.addEventListener('click', function (e) {
+        var disableBtn = e.target.closest('[data-member-disable]');
+        var revokeBtn = e.target.closest('[data-member-revoke]');
+        if (disableBtn) {
+          var next = disableBtn.dataset.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
+          api('/tenants/' + me.currentTenantId + '/members/' + disableBtn.dataset.memberDisable, {
+            method: 'PATCH',
+            json: { status: next }
+          }).then(function () {
+            showNote(next === 'DISABLED' ? 'Member disabled. Their sessions were revoked.' : 'Member enabled.');
+            loadMembers(me.currentTenantId);
+          }).catch(function (err) { showError(err.message); });
+        }
+        if (revokeBtn) {
+          if (!confirm('Revoke this membership? The user loses access to this workspace.')) return;
+          api('/tenants/' + me.currentTenantId + '/members/' + revokeBtn.dataset.memberRevoke, { method: 'DELETE' })
+            .then(function () {
+              showNote('Membership revoked.');
+              loadMembers(me.currentTenantId);
+            })
+            .catch(function (err) { showError(err.message); });
+        }
+      });
+    }
+
+    var credForm = document.getElementById('credential-form');
+    if (credForm) credForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var merchantId = document.getElementById('cred-merchant').value;
+      var name = document.getElementById('cred-name').value.trim();
+      var scopes = document.getElementById('cred-scopes').value.trim();
+      if (!merchantId || !name) { showError('Merchant and name are required.'); return; }
+      var btn = document.getElementById('cred-submit');
+      setBusy(btn, true, 'Creating…');
+      api('/tenants/' + me.currentTenantId + '/api-credentials', {
+        method: 'POST',
+        json: { merchantId: merchantId, name: name, scopes: scopes || null }
+      }).then(function (created) {
+        var box = document.getElementById('credential-secret');
+        if (box) {
+          box.innerHTML = 'Secret (shown once — copy it now): <code>' + esc(created.secret) + '</code><br>Use it as the Basic-auth password with username <code>' + esc(created.credential.publicId) + '</code>.';
+          box.hidden = false;
+        }
+        showNote('API credential created for ' + created.credential.name + '.');
+        e.target.reset();
+        loadApiCredentials(me.currentTenantId);
+      }).catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(btn, false); });
+    });
+
+    var credList = document.getElementById('credential-list');
+    if (credList) credList.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-cred-revoke]');
+      if (!btn) return;
+      if (!confirm('Revoke this API credential? Calls using it will start failing.')) return;
+      api('/tenants/' + me.currentTenantId + '/api-credentials/' + btn.dataset.credRevoke, { method: 'DELETE' })
+        .then(function () { showNote('Credential revoked.'); loadApiCredentials(me.currentTenantId); })
+        .catch(function (err) { showError(err.message); });
+    });
+
+    var tenantForm = document.getElementById('tenant-settings-form');
+    if (tenantForm) tenantForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var btn = document.getElementById('tenant-save');
+      setBusy(btn, true, 'Saving…');
+      api('/tenants/' + me.currentTenantId, {
+        method: 'PATCH',
+        json: {
+          name: document.getElementById('tenant-name').value.trim(),
+          timezone: document.getElementById('tenant-timezone').value.trim() || null,
+          contactEmail: document.getElementById('tenant-email').value.trim() || null,
+          refundApprovalThresholdPaise: toPaise(document.getElementById('tenant-threshold').value || '0')
+        }
+      }).then(function () { showNote('Tenant settings saved.'); })
+        .catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(btn, false); });
+    });
+
+    var platformList = document.getElementById('platform-tenant-list');
+    if (platformList) platformList.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-platform-status]');
+      if (!btn) return;
+      var next = btn.dataset.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+      api('/platform/tenants/' + btn.dataset.platformStatus + '/status', {
+        method: 'PATCH',
+        json: { status: next }
+      }).then(function () {
+        showNote('Tenant ' + next.toLowerCase() + '.');
+        loadPlatformTenants();
+      }).catch(function (err) { showError(err.message); });
     });
   }
 

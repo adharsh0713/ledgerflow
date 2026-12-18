@@ -7,20 +7,25 @@ import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import java.util.UUID;
 
 /**
  * Stored result of a write operation, keyed by the client's Idempotency-Key.
- * Unique on (key, merchant, operation): the DB, not just application code,
+ * Unique on (tenant, key, merchant, operation): the DB, not just application code,
  * guarantees a retry cannot double-post. Same key + same body -> stored
  * response is returned. Same key + different body -> 409 Conflict.
  */
 @Entity
 @Table(name = "idempotency_records",
        uniqueConstraints = @UniqueConstraint(
-           name = "uq_idempotency_key_scope",
-           columnNames = {"idempotency_key", "merchant_id", "operation"}))
+           name = "uq_idempotency_tenant_key_scope",
+           columnNames = {"tenant_id", "idempotency_key", "merchant_id", "operation"}))
 @Getter @Setter @NoArgsConstructor
 public class IdempotencyRecord extends BaseEntity {
+
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
 
     @Column(name = "idempotency_key", nullable = false, length = 128)
     private String idempotencyKey;

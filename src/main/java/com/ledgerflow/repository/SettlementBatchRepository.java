@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface SettlementBatchRepository extends JpaRepository<SettlementBatch, UUID> {
-    Optional<SettlementBatch> findByMerchantIdAndPeriodStartAndPeriodEnd(
-            UUID merchantId, LocalDate periodStart, LocalDate periodEnd);
+    Optional<SettlementBatch> findByTenantIdAndId(UUID tenantId, UUID id);
+    Optional<SettlementBatch> findByTenantIdAndMerchantIdAndPeriodStartAndPeriodEnd(
+            UUID tenantId, UUID merchantId, LocalDate periodStart, LocalDate periodEnd);
 }

@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -37,6 +38,14 @@ public class MerchantController {
     @PostMapping
     public ResponseEntity<MerchantResponse> create(@Valid @RequestBody CreateMerchantRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(merchantService.create(req));
+    }
+
+    /** Merchant metadata update (name/email/status) for tenant admins. */
+    @PreAuthorize("hasRole('OPERATOR')")
+    @PatchMapping("/{id}")
+    public MerchantResponse update(@PathVariable UUID id,
+                                   @RequestBody java.util.Map<String, String> body) {
+        return merchantService.update(id, body.get("name"), body.get("email"), body.get("status"));
     }
 
     /** Paginated merchant list (read: any authenticated role), same shape as the payments list. */

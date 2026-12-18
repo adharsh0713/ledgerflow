@@ -19,17 +19,26 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /** An immutable settlement batch: one merchant, one period, one payout. */
 @Entity
 @Table(name = "settlement_batches",
-       uniqueConstraints = @UniqueConstraint(
-           name = "uq_settlement_merchant_period",
-           columnNames = {"merchant_id", "period_start", "period_end"}))
+       uniqueConstraints = {
+           @UniqueConstraint(
+               name = "uq_settlement_tenant_merchant_period",
+               columnNames = {"tenant_id", "merchant_id", "period_start", "period_end"}),
+           @UniqueConstraint(
+               name = "uq_settlement_tenant_batch_ref",
+               columnNames = {"tenant_id", "batch_ref"})})
 @Getter @Setter @NoArgsConstructor
 public class SettlementBatch extends BaseEntity {
 
-    @Column(name = "batch_ref", nullable = false, unique = true, length = 64)
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
+
+    @Column(name = "batch_ref", nullable = false, length = 64)
     private String batchRef;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)

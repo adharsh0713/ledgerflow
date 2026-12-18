@@ -29,10 +29,22 @@ class MerchantServiceTest {
         merchant.setCreatedAt(Instant.parse("2026-12-06T00:00:00Z"));
 
         MerchantRepository repo = mock(MerchantRepository.class);
-        when(repo.findAll(PageRequest.of(0, 20)))
+        UUID tenantId = UUID.randomUUID();
+        when(repo.findByTenantId(tenantId, PageRequest.of(0, 20)))
             .thenReturn(new PageImpl<>(List.of(merchant), PageRequest.of(0, 20), 1));
 
-        MerchantService service = new MerchantService(repo, mock(AuditService.class));
+        com.ledgerflow.security.TenantContextResolver resolver =
+            mock(com.ledgerflow.security.TenantContextResolver.class);
+        when(resolver.resolveTenantId()).thenReturn(tenantId);
+        com.ledgerflow.security.MerchantScopeService scope =
+            mock(com.ledgerflow.security.MerchantScopeService.class);
+        when(scope.assignedMerchantIds(tenantId)).thenReturn(null);
+
+        MerchantService service = new MerchantService(repo, mock(AuditService.class),
+            resolver,
+            mock(com.ledgerflow.security.AuthorizationService.class),
+            scope,
+            mock(com.ledgerflow.repository.TenantEntitlementRepository.class));
         PageResponse<com.ledgerflow.dto.Dtos.MerchantResponse> page = service.list(PageRequest.of(0, 20));
 
         assertEquals(1, page.content().size());

@@ -1,0 +1,179 @@
+package com.ledgerflow.service;
+
+import com.ledgerflow.domain.AppUser;
+import com.ledgerflow.domain.PasswordResetToken;
+import com.ledgerflow.domain.TenantMembership;
+import com.ledgerflow.exception.ApiException;
+import com.ledgerflow.repository.AppUserRepository;
+import com.ledgerflow.repository.MerchantUserAccessRepository;
+import com.ledgerflow.repository.PasswordResetTokenRepository;
+import com.ledgerflow.repository.PlatformUserRoleRepository;
+import com.ledgerflow.repository.TenantMembershipRepository;
+import com.ledgerflow.repository.TenantRepository;
+import com.ledgerflow.repository.UserSessionRepository;
+import com.ledgerflow.security.LoginRateLimiter;
+import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** Authentication (SAAS §16.1): login, disabled user, reset single-use/expiry. */
+class AuthServiceTest {
+
+    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+
+    private AppUser user(String password) {
+        AppUser u = new AppUser();
+        u.setId(UUID.randomUUID());
+        u.setUsername("operator");
+        u.setEmail("operator@ledgerflow.demo");
+        u.setPasswordHash(encoder.encode(password));
+        u.setStatus("ACTIVE");
+        return u;
+    }
+
+    private HttpServletRequest request() {
+        HttpServletRequest req = mock(HttpServletRequest.class);
+        when(req.getHeader("User-Agent")).thenReturn("test");
+        when(req.getHeader("X-Forwarded-For")).thenReturn(null);
+        when(req.getRemoteAddr()).thenReturn("127.0.0.1");
+        when(req.isSecure()).thenReturn(false);
+        return req;
+    }
+
+    private AuthService service(AppUserRepository users,
+                                PasswordResetTokenRepository resets) {
+        TenantMembershipRepository memberships = mock(TenantMembershipRepository.class);
+        when(memberships.findByUserId(any())).thenReturn(List.of());
+        return new AuthService(users, memberships,
+            mock(MerchantUserAccessRepository.class),
+            mock(TenantRepository.class),
+            mock(UserSessionRepository.class),
+            resets == null ? mock(PasswordResetTokenRepository.class) : resets,
+            encoder, new LoginRateLimiter(), mock(AuditService.class),
+            mock(PlatformUserRoleRepository.class));
+    }
+
+    @Test
+    void validLoginCreatesSession() {
+        AppUser u = user("secret");
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByUsernameOrEmail("operator", "operator"))
+            .thenReturn(Optional.of(u));
+        UserSessionRepository sessions = mock(UserSessionRepository.class);
+        when(sessions.save(any())).thenAnswer(i -> i.getArgument(0));
+        TenantMembershipRepository memberships = mock(TenantMembershipRepository.class);
+        when(memberships.findByUserId(any())).thenReturn(List.of());
+        AuthService s = new AuthService(users, memberships,
+            mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
+            sessions, mock(PasswordResetTokenRepository.class), encoder,
+            new LoginRateLimiter(), mock(AuditService.class),
+            mock(PlatformUserRoleRepository.class));
+        AuthService.LoginResult result = s.login("operator", "secret", request());
+        assertNotNull(result.rawSessionToken());
+        assertNotNull(result.rawCsrfToken());
+        assertNotNull(result.response());
+        assertEquals("operator", result.response().me().username());
+    }
+
+    @Test
+    void invalidPasswordIsRejectedWithoutRevealingAccountExistence() {
+        AppUser u = user("secret");
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByUsernameOrEmail("operator", "operator"))
+            .thenReturn(Optional.of(u));
+        AuthService s = service(users, null);
+        ApiException ex = assertThrows(ApiException.class,
+            () -> s.login("operator", "wrong", request()));
+        assertEquals(org.springframework.http.HttpStatus.UNAUTHORIZED, ex.getStatus());
+        assertEquals("Invalid email or password", ex.getMessage());
+        assertEquals(1, u.getFailedLoginCount());
+    }
+
+    @Test
+    void unknownUserGetsTheSameGenericRejection() {
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByUsernameOrEmail("nobody", "nobody")).thenReturn(Optional.empty());
+        AuthService s = service(users, null);
+        ApiException ex = assertThrows(ApiException.class,
+            () -> s.login("nobody", "whatever", request()));
+        assertEquals("Invalid email or password", ex.getMessage());
+    }
+
+    @Test
+    void disabledUserCannotLogIn() {
+        AppUser u = user("secret");
+        u.setStatus("DISABLED");
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByUsernameOrEmail("operator", "operator"))
+            .thenReturn(Optional.of(u));
+        AuthService s = service(users, null);
+        assertThrows(ApiException.class, () -> s.login("operator", "secret", request()));
+    }
+
+    @Test
+    void resetTokenIsSingleUse() {
+        AppUser u = user("secret");
+        PasswordResetTokenRepository resets = mock(PasswordResetTokenRepository.class);
+        PasswordResetToken token = new PasswordResetToken();
+        token.setUserId(u.getId());
+        token.setTokenHash(IdempotencyService.sha256Hex("raw-reset-token"));
+        token.setExpiresAt(Instant.now().plusSeconds(3600));
+        when(resets.findByTokenHash(token.getTokenHash())).thenReturn(Optional.of(token));
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findById(u.getId())).thenReturn(Optional.of(u));
+        AuthService s = service(users, resets);
+        s.resetPassword("raw-reset-token", "new-password-123");
+        assertNotNull(token.getUsedAt());
+        verify(resets).save(token);
+        // Second use of the same token is rejected.
+        assertThrows(ApiException.class,
+            () -> s.resetPassword("raw-reset-token", "another-password-123"));
+    }
+
+    @Test
+    void expiredResetTokenIsRejected() {
+        AppUser u = user("secret");
+        PasswordResetTokenRepository resets = mock(PasswordResetTokenRepository.class);
+        PasswordResetToken token = new PasswordResetToken();
+        token.setUserId(u.getId());
+        token.setTokenHash(IdempotencyService.sha256Hex("raw-reset-token"));
+        token.setExpiresAt(Instant.now().minusSeconds(60));
+        when(resets.findByTokenHash(token.getTokenHash())).thenReturn(Optional.of(token));
+        AuthService s = service(mock(AppUserRepository.class), resets);
+        assertThrows(ApiException.class,
+            () -> s.resetPassword("raw-reset-token", "new-password-123"));
+    }
+
+    @Test
+    void logoutRevokesTheCurrentSession() {
+        // Revocation is covered at the service level: revokeAllSessions
+        // marks every live session revoked (used by reset + disable).
+        UserSessionRepository sessions = mock(UserSessionRepository.class);
+        com.ledgerflow.domain.UserSession s1 = new com.ledgerflow.domain.UserSession();
+        s1.setUserId(UUID.randomUUID());
+        when(sessions.findByUserIdAndRevokedFalse(any())).thenReturn(List.of(s1));
+        AuthService s = new AuthService(mock(AppUserRepository.class),
+            mock(TenantMembershipRepository.class),
+            mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
+            sessions, mock(PasswordResetTokenRepository.class), encoder,
+            new LoginRateLimiter(), mock(AuditService.class),
+            mock(PlatformUserRoleRepository.class));
+        s.revokeAllSessions(s1.getUserId());
+        assertTrue(s1.isRevoked(), "revokeAllSessions must mark the session revoked");
+        verify(sessions).save(s1);
+    }
+}

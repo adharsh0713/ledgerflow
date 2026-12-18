@@ -11,6 +11,7 @@ import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import java.util.UUID;
 
 /** One processor attempt (authorisation / capture / refund / void).
  *  Failed attempts are recorded, never hidden - a failed authorisation
@@ -19,6 +20,10 @@ import lombok.Setter;
 @Table(name = "payment_attempts")
 @Getter @Setter @NoArgsConstructor
 public class PaymentAttempt extends BaseEntity {
+
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "payment_id")

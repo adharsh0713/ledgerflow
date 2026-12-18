@@ -21,6 +21,10 @@ import java.util.UUID;
 @Getter @Setter @NoArgsConstructor
 public class StatementLine extends BaseEntity {
 
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "statement_import_id")
     private StatementImport statementImport;

@@ -9,12 +9,17 @@ import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import java.util.UUID;
 
 /** One debit OR credit line of a journal entry (never both on one line). */
 @Entity
 @Table(name = "journal_entry_lines")
 @Getter @Setter @NoArgsConstructor
 public class JournalEntryLine extends BaseEntity {
+
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "journal_entry_id")

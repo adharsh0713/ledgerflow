@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * A reconciliation discrepancy. Created, never auto-resolved: a questionable
@@ -22,6 +23,10 @@ import java.time.Instant;
 @Table(name = "reconciliation_exceptions")
 @Getter @Setter @NoArgsConstructor
 public class ReconciliationException extends BaseEntity {
+
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)

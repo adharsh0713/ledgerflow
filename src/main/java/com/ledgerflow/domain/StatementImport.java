@@ -5,28 +5,35 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
-/**
- * One imported external statement file. Identified by the SHA-256 hash of
- * its bytes: re-importing the same file returns the original import and
- * has no duplicate financial effect.
- */
+/** One imported external statement file. Identified by the SHA-256 hash of
+ *  its bytes: re-importing the same file returns the original import and
+ *  has no duplicate financial effect. File identity is per tenant. */
 @Entity
-@Table(name = "statement_imports")
+@Table(name = "statement_imports",
+       uniqueConstraints = @UniqueConstraint(
+           name = "uq_import_tenant_file_hash",
+           columnNames = {"tenant_id", "file_hash"}))
 @Getter @Setter @NoArgsConstructor
 public class StatementImport extends BaseEntity {
+
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
 
     @Column(name = "file_name", nullable = false, length = 255)
     private String fileName;
 
-    /** SHA-256 hex of the file bytes. Unique: reimport is idempotent. */
-    @Column(name = "file_hash", nullable = false, unique = true, length = 64)
+    /** SHA-256 hex of the file bytes. Unique per tenant: reimport is idempotent. */
+    @Column(name = "file_hash", nullable = false, length = 64)
     private String fileHash;
 
     @Column(nullable = false, length = 32)

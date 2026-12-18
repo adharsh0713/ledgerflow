@@ -6,6 +6,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -13,6 +14,7 @@ import lombok.Setter;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * A balanced journal entry. Immutable once posted: there is no update
@@ -20,12 +22,19 @@ import java.util.List;
  * only with a reversing / compensating entry (see LedgerService).
  */
 @Entity
-@Table(name = "journal_entries")
+@Table(name = "journal_entries",
+       uniqueConstraints = @UniqueConstraint(
+           name = "uq_journal_tenant_entry_ref",
+           columnNames = {"tenant_id", "entry_ref"}))
 @Getter @Setter @NoArgsConstructor
 public class JournalEntry extends BaseEntity {
 
-    /** Human-readable reference, e.g. "JE-20261203-0001". Unique. */
-    @Column(name = "entry_ref", nullable = false, unique = true, length = 64)
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
+
+    /** Human-readable reference, e.g. "JE-20261203-0001". Unique per tenant. */
+    @Column(name = "entry_ref", nullable = false, length = 64)
     private String entryRef;
 
     /** What business event caused this entry: PAYMENT / SETTLEMENT / REVERSAL. */

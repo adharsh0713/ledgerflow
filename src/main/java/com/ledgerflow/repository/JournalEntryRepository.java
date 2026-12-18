@@ -9,7 +9,7 @@ import java.util.UUID;
 
 public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID> {
 
-    List<JournalEntry> findByBusinessRefInOrderByPostedAtAsc(List<String> businessRefs);
+    List<JournalEntry> findByTenantIdAndBusinessRefInOrderByPostedAtAsc(UUID tenantId, List<String> businessRefs);
 
     /** Independent balance verification: sum of debits / credits per account. */
     @Query(value = "select a.code, coalesce(sum(l.debit_paise),0) as debits, "

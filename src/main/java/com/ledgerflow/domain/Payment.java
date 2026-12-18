@@ -15,6 +15,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * A simulated payment. All money is integer paise (long), currency INR.
@@ -24,10 +25,14 @@ import java.time.Instant;
 @Entity
 @Table(name = "payments",
        uniqueConstraints = @UniqueConstraint(
-           name = "uq_payment_merchant_reference",
-           columnNames = {"merchant_id", "merchant_reference"}))
+           name = "uq_payment_tenant_merchant_reference",
+           columnNames = {"tenant_id", "merchant_id", "merchant_reference"}))
 @Getter @Setter @NoArgsConstructor
 public class Payment extends BaseEntity {
+
+    /** Owning tenant (SaaS-2). Every tenant-owned row carries this. */
+    @Column(name = "tenant_id", nullable = false, columnDefinition = "uuid")
+    private UUID tenantId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "merchant_id")

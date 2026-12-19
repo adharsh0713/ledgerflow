@@ -60,7 +60,7 @@ public final class Dtos {
         @NotNull UUID merchantId,
         @NotNull LocalDate periodStart,
         @NotNull LocalDate periodEnd,
-        Instant cutoffAt) {}        // null = end of periodEnd, 23:59:59 UTC
+        Instant cutoffAt) {}        // null = end of periodEnd, 23:59:59 Asia/Kolkata (see SettlementCutoff)
 
     public record SettlementItemResponse(UUID paymentId, String merchantReference,
                                          long grossAmountPaise, long feeAmountPaise,
@@ -71,7 +71,22 @@ public final class Dtos {
                                      String status, long grossAmountPaise, long feeAmountPaise,
                                      long refundAmountPaise, long netPayablePaise,
                                      int itemCount, List<SettlementItemResponse> items,
+                                     Instant cutoffAt, String cutoffTimezone, String cutoffPolicy,
                                      Instant createdAt) {}
+
+    /** What a settlement WOULD contain, without creating anything. */
+    public record SettlementPreviewResponse(UUID merchantId,
+                                     LocalDate periodStart, LocalDate periodEnd,
+                                     Instant cutoffAt, String cutoffTimezone, String cutoffPolicy,
+                                     long grossAmountPaise, long feeAmountPaise,
+                                     long refundAmountPaise, long netPayablePaise,
+                                     int itemCount, List<SettlementItemResponse> items) {}
+
+    public record PayoutRequest(Boolean simulateFailure) {} // if true, the simulated payout fails the attempt
+
+    public record PayoutAttemptResponse(UUID id, UUID settlementBatchId, int attemptNumber,
+                                        String status, long amountPaise, String failureReason,
+                                        Instant createdAt) {}
 
     public record ReconciliationImportResponse(UUID id, String fileName, String fileHash,
                                                String status, int totalRows, int matchedCount,

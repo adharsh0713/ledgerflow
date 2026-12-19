@@ -27,10 +27,16 @@ as a specific entry that can be reversed — never edited.
 ## Balances
 Balances are **derived**, never stored as a single mutable number:
 `merchantLedger()` sums the Merchant Payable lines of a merchant's
-payments' entries. The verification query in `JournalEntryRepository`
+entries — payment entries (keyed by payment id) plus settlement and
+payout entries (keyed by batch id). Omitting the batch-keyed entries
+used to leave the payable balance at its pre-settlement figure after a
+settlement; that was fixed 2026-12-06 (see `LedgerServiceTest`).
+The verification query in `JournalEntryRepository`
 lists any unbalanced entry in the whole ledger (should always be empty).
 
 ## What the ledger does not do (v1)
 - No multi-currency, no FX.
-- No payout execution (Settlement Clearing holds the amount owed out).
+- No real bank payout: the payout lifecycle is simulated (attempts with
+  `simulateFailure`, one payout posting on the single SUCCEEDED attempt);
+  Settlement Clearing holds the amount owed out until then.
 - No interest, no chargebacks, no tax handling.

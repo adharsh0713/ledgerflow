@@ -9,4 +9,8 @@ import java.util.UUID;
 public interface IdempotencyRecordRepository extends JpaRepository<IdempotencyRecord, UUID> {
     Optional<IdempotencyRecord> findByTenantIdAndIdempotencyKeyAndMerchantIdAndOperation(
             UUID tenantId, String idempotencyKey, String merchantId, String operation);
+
+    /** Only ever used to release an IN_PROGRESS claim (never a COMPLETED row). */
+    void deleteByTenantIdAndIdempotencyKeyAndMerchantIdAndOperationAndStatus(
+            UUID tenantId, String idempotencyKey, String merchantId, String operation, String status);
 }

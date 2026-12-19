@@ -146,9 +146,9 @@ class TenantIsolationIntegrationTest {
                                             UUID merchantId, String ref) {
         authenticate(userId, tenantId, role);
         PaymentResponse p = paymentService.createPayment(
-            new CreatePaymentRequest(merchantId, ref, 10_000, "INR"), "k-" + ref);
-        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "ka-" + ref);
-        return paymentService.capture(p.id(), new PaymentActionRequest(null, false), "kc-" + ref);
+            new CreatePaymentRequest(merchantId, ref, 10_000, "INR"), "k-" + ref).body();
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "ka-" + ref).body();
+        return paymentService.capture(p.id(), new PaymentActionRequest(null, false), "kc-" + ref).body();
     }
 
     // --------------------------------------------------------- DEMO-016/017

@@ -37,4 +37,18 @@ class MoneyTest {
         assertEquals("Rs 100.00", Money.format(10_000));
         assertEquals("Rs 98.00", Money.format(9_800));
     }
+
+    /**
+     * Split-refund rounding (Phase 2, docs/ACCOUNTING_POLICY.md): the fee
+     * reversal is computed per refund call at 2% half-up, NOT on the
+     * refunded total. Two 25-paise refunds reverse 1 paise of fee each
+     * (2 total), while fee-on-total(50) would be 1. This divergence is
+     * the defined policy, not a bug: each refund is priced on its own.
+     */
+    @Test
+    void splitRefundFeeReversalIsPerCallNotOnTotal() {
+        assertEquals(1, Money.feeRefundFor(25));
+        assertEquals(2, Money.feeRefundFor(25) + Money.feeRefundFor(25));
+        assertEquals(1, Money.feeFor(50));
+    }
 }

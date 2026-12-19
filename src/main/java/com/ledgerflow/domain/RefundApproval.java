@@ -40,6 +40,15 @@ public class RefundApproval extends BaseEntity {
     @Column(name = "requested_by_email", length = 200)
     private String requestedByEmail;
 
+    /**
+     * The client's Idempotency-Key for the refund request, if one was
+     * sent (Phase 2). When the approval executes the refund, the result
+     * is stored against this key, so a later retry of the original
+     * request replays the executed refund instead of failing.
+     */
+    @Column(name = "idempotency_key", length = 128)
+    private String idempotencyKey;
+
     @Column(nullable = false, length = 32)
     private String status = "PENDING";
 

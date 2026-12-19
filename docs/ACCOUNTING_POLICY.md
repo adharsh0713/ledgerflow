@@ -20,6 +20,21 @@
   might keep the fee — that would be a different, equally valid policy,
   but it must be stated, not assumed.)
 
+## Split-refund rounding (defined policy, Phase 2)
+
+The fee reversal is computed **per refund call** at 2% half-up on that
+call's refund amount — never on the cumulative refunded total. This
+diverges from fee-on-total, and the divergence is the defined policy,
+not a bug: each refund is priced on its own.
+
+Worked divergence: two refunds of 25 paise each reverse 1 paise of fee
+each (2 paise total), while `feeFor(50)` = 1 paise. A merchant refunded
+in two 25-paise calls therefore gets 1 paise more fee back than a
+merchant refunded once for 50 paise. The ledger stays balanced either
+way (the reversal entry is built from the per-call figure), and
+`Money.feeRefundFor` is the single implementation of the rule.
+`MoneyTest.splitRefundFeeReversalIsPerCallNotOnTotal` asserts it.
+
 ## Worked example — ₹100 payment, ₹2 fee
 
 Capture of ₹100.00 (10,000 paise), fee ₹2.00 (200 paise):
@@ -38,8 +53,26 @@ Capture of ₹100.00 (10,000 paise), fee ₹2.00 (200 paise):
   Clearing ₹98. (The actual payout from Settlement Clearing to a bank
   account is out of scope for v1; the clearing balance is the amount
   owed out.)
+- **Payout of net ₹98** (simulated, Phase 2): Dr Settlement Clearing
+  ₹98 / Cr Processor Receivable ₹98 — the processor pays the settled
+  amount out of what it collected. Posted in the same transaction as
+  the SUCCEEDED payout attempt, exactly once per batch.
 - **Reversal / correction**: a new entry with debits and credits swapped,
   referencing the original entry. The original is never edited.
+
+## Settlement cutoff (Asia/Kolkata, Phase 2)
+
+Settlement periods are interpreted in **Asia/Kolkata**, not UTC and
+not server-local time. The default cutoff is period-end 23:59:59
+Asia/Kolkata (18:29:59 UTC), resolved to a UTC instant and stored on
+the batch together with the originating timezone and policy
+(`cutoffTimezone`, `cutoffPolicy`). An explicitly supplied cutoff
+instant is honoured as-is and recorded as `EXPLICIT_INSTANT`.
+Batches created before Phase 2 were cut off at period-end 23:59:59
+UTC; they keep `cutoffTimezone: UTC` and
+`cutoffPolicy: LEGACY_UTC_PERIOD_END` — the history is not rewritten.
+`SettlementCutoff` is the single implementation of the rule, and
+`SettlementCutoffTest` asserts the 2026-12-03 boundary instant.
 
 ## Core invariant
 For every journal entry and currency: **Σ Debits = Σ Credits**.

@@ -55,6 +55,23 @@ public class SettlementBatch extends BaseEntity {
     @Column(name = "cutoff_at", nullable = false)
     private Instant cutoffAt;
 
+    /**
+     * Timezone the period was interpreted in (reliability §7).
+     * New batches: "Asia/Kolkata". Pre-V6 batches are backfilled "UTC"
+     * with the legacy policy below: they were cut off at period-end
+     * 23:59:59 UTC, and that history is not rewritten as Kolkata.
+     */
+    @Column(name = "cutoff_timezone", nullable = false, length = 64)
+    private String cutoffTimezone = SettlementCutoff.ZONE.getId();
+
+    /**
+     * Cutoff policy: PERIOD_END_23_59_59_ASIA_KOLKATA (default),
+     * EXPLICIT_INSTANT (an explicit cutoffAt was supplied),
+     * LEGACY_UTC_PERIOD_END (pre-V6 batches).
+     */
+    @Column(name = "cutoff_policy", nullable = false, length = 64)
+    private String cutoffPolicy = SettlementCutoff.POLICY_KOLKATA;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private SettlementStatus status = SettlementStatus.PENDING;

@@ -38,7 +38,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Map<String, Object>> handleApi(ApiException ex, WebRequest req) {
-        return body(ex.getStatus(), ex.getMessage(), req);
+        return body(ex.getStatus(), ex.getMessage(), ex.getCode(), req);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -101,12 +101,18 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<Map<String, Object>> body(HttpStatus status, String message, WebRequest req) {
+        return body(status, message, null, req);
+    }
+
+    private ResponseEntity<Map<String, Object>> body(HttpStatus status, String message,
+                                                     String code, WebRequest req) {
         String correlationId = UUID.randomUUID().toString();
         Map<String, Object> b = new LinkedHashMap<>();
         b.put("timestamp", Instant.now().toString());
         b.put("status", status.value());
         b.put("error", status.getReasonPhrase());
         b.put("message", message);
+        if (code != null) b.put("code", code);
         b.put("path", req.getDescription(false).replace("uri=", ""));
         b.put("correlationId", correlationId);
         return ResponseEntity.status(status)

@@ -41,6 +41,29 @@ public class IdempotencyRecord extends BaseEntity {
     @Column(name = "request_hash", nullable = false, length = 64)
     private String requestHash;
 
+    /**
+     * Hash function version: 1 = the pre-Phase-2 ad-hoc string concat
+     * (currency omitted for create, sentinel -1 for null amounts),
+     * 2 = canonical JSON of all business-significant fields. A replay
+     * compares with the function the stored row was written under, so a
+     * hash-function change can never false-409 an old key.
+     */
+    @Column(name = "hash_version", nullable = false)
+    private int hashVersion = 2;
+
+    /**
+     * Lifecycle: IN_PROGRESS while the claimed operation is executing
+     * (the row is reserved in its own short transaction before the
+     * business transaction starts, so a concurrent duplicate sees it),
+     * COMPLETED once the result is stored in the same transaction as
+     * the business effect. A crashed claim stays IN_PROGRESS until the
+     * lease expires (see IdempotencyService.CLAIM_LEASE) and a retry
+     * reclaims it; a rolled-back transaction releases its claim
+     * immediately via an after-completion hook.
+     */
+    @Column(nullable = false, length = 32)
+    private String status = "COMPLETED";
+
     /** Serialised response body returned to the client. */
     @Column(name = "response_body", nullable = false, columnDefinition = "TEXT")
     private String responseBody;

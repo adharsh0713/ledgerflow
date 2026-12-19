@@ -11,6 +11,17 @@ spring:
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10
+      # Reliability §4: bound how long a statement may run and how long
+      # it may wait for a row lock, so a stuck transaction fails fast
+      # instead of holding locks indefinitely. Applied per connection with
+      # SET after connect (connection-init-sql). Do NOT use JDBC -c options
+      # here: Neon's pooled connections reject startup parameters
+      # ("unsupported startup parameter in options: lock_timeout") and the
+      # app fails to boot — this exact failure killed deploy 40381ed0.
+      # A lock_timeout expiry surfaces as SQLSTATE 55P03; a
+      # statement_timeout expiry as 57014 — neither is in the
+      # transient-retry set (docs/RETRY_POLICY.md).
+      connection-init-sql: "SET lock_timeout = '5s'; SET statement_timeout = '30s';"
   jpa:
     hibernate:
       ddl-auto: validate          # Flyway owns the schema; Hibernate only validates it

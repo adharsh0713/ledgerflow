@@ -79,9 +79,9 @@ class LedgerFlowIntegrationTest {
 
     private PaymentResponse capturedPayment(UUID merchantId, String ref, long amountPaise) {
         PaymentResponse p = paymentService.createPayment(
-            new CreatePaymentRequest(merchantId, ref, amountPaise, "INR"), "key-create-" + ref);
-        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "key-auth-" + ref);
-        return paymentService.capture(p.id(), new PaymentActionRequest(null, false), "key-cap-" + ref);
+            new CreatePaymentRequest(merchantId, ref, amountPaise, "INR"), "key-create-" + ref).body();
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "key-auth-" + ref).body();
+        return paymentService.capture(p.id(), new PaymentActionRequest(null, false), "key-cap-" + ref).body();
     }
 
     @Test
@@ -102,10 +102,10 @@ class LedgerFlowIntegrationTest {
         UUID m = merchantId();
         long before = journalEntryRepository.count();
         PaymentResponse p = paymentService.createPayment(
-            new CreatePaymentRequest(m, "PAY-002", 10_000, "INR"), "k-create");
-        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "k-auth");
-        PaymentResponse first = paymentService.capture(p.id(), new PaymentActionRequest(null, false), "k-cap");
-        PaymentResponse second = paymentService.capture(p.id(), new PaymentActionRequest(null, false), "k-cap");
+            new CreatePaymentRequest(m, "PAY-002", 10_000, "INR"), "k-create").body();
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "k-auth").body();
+        PaymentResponse first = paymentService.capture(p.id(), new PaymentActionRequest(null, false), "k-cap").body();
+        PaymentResponse second = paymentService.capture(p.id(), new PaymentActionRequest(null, false), "k-cap").body();
         assertEquals(first.id(), second.id());
         assertEquals(before + 1, journalEntryRepository.count(), "replay must not create a second posting");
     }
@@ -113,17 +113,17 @@ class LedgerFlowIntegrationTest {
     @Test
     void sameIdempotencyKeyWithDifferentBodyIsRejected() {
         UUID m = merchantId();
-        paymentService.createPayment(new CreatePaymentRequest(m, "PAY-003", 10_000, "INR"), "k-dup");
+        paymentService.createPayment(new CreatePaymentRequest(m, "PAY-003", 10_000, "INR"), "k-dup").body();
         assertThrows(Exception.class, () ->
-            paymentService.createPayment(new CreatePaymentRequest(m, "PAY-003", 20_000, "INR"), "k-dup"));
+            paymentService.createPayment(new CreatePaymentRequest(m, "PAY-003", 20_000, "INR"), "k-dup").body());
     }
 
     @Test
     void twoConcurrentCapturesProduceOnlyOneEffect() throws Exception {
         UUID m = merchantId();
         PaymentResponse p = paymentService.createPayment(
-            new CreatePaymentRequest(m, "PAY-004", 10_000, "INR"), "k-c-create");
-        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "k-c-auth");
+            new CreatePaymentRequest(m, "PAY-004", 10_000, "INR"), "k-c-create").body();
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "k-c-auth").body();
         long before = journalEntryRepository.count();
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -133,7 +133,7 @@ class LedgerFlowIntegrationTest {
             pool.submit(() -> {
                 try {
                     start.await();
-                    paymentService.capture(p.id(), new PaymentActionRequest(null, false), null);
+                    paymentService.capture(p.id(), new PaymentActionRequest(null, false), null).body();
                     successes.incrementAndGet();
                 } catch (Exception e) {
                     failures.incrementAndGet();
@@ -153,7 +153,7 @@ class LedgerFlowIntegrationTest {
         UUID m = merchantId();
         PaymentResponse p = capturedPayment(m, "PAY-005", 10_000);
         assertThrows(Exception.class, () ->
-            paymentService.refund(p.id(), new PaymentActionRequest(10_001L, false), "k-ref"));
+            paymentService.refund(p.id(), new PaymentActionRequest(10_001L, false), "k-ref").body());
     }
 
     @Test
@@ -161,10 +161,10 @@ class LedgerFlowIntegrationTest {
         UUID m = merchantId();
         capturedPayment(m, "PAY-006", 10_000);
         var req = new CreateSettlementRequest(m, LocalDate.now().minusDays(1), LocalDate.now(), null);
-        SettlementResponse first = settlementService.createSettlement(req, "k-stl-1");
+        SettlementResponse first = settlementService.createSettlement(req, "k-stl-1").body();
         assertEquals("COMPLETED", first.status());
         assertEquals(9_800, first.netPayablePaise());
-        assertThrows(Exception.class, () -> settlementService.createSettlement(req, "k-stl-2"));
+        assertThrows(Exception.class, () -> settlementService.createSettlement(req, "k-stl-2").body());
     }
 
     @Test

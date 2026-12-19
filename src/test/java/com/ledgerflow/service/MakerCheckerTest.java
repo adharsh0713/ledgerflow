@@ -56,7 +56,7 @@ class MakerCheckerTest {
         return new AdjustmentService(refunds, adjustments,
             mock(PaymentRepository.class), mock(PaymentService.class),
             mock(LedgerService.class), mock(TenantContextResolver.class),
-            authz, mock(AuditService.class));
+            authz, mock(AuditService.class), mock(IdempotencyService.class));
     }
 
     @Test

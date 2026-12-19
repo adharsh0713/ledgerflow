@@ -5,10 +5,11 @@ import com.ledgerflow.dto.Dtos.CreatePaymentRequest;
 import com.ledgerflow.dto.Dtos.PageResponse;
 import com.ledgerflow.dto.Dtos.PaymentActionRequest;
 import com.ledgerflow.dto.Dtos.PaymentResponse;
+import com.ledgerflow.service.CommandResult;
 import com.ledgerflow.service.PaymentService;
+import com.ledgerflow.service.RetryHelper;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,7 +22,16 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
+import java.util.function.Supplier;
 
+/**
+ * Payment commands. Writes are idempotent on the Idempotency-Key header:
+ * a replay returns the STORED status and body. Transient DB failures
+ * (deadlock / serialization, SQLSTATE 40P01 / 40001) are retried with
+ * jitter and a bound — but only when an Idempotency-Key is present, so
+ * the retried operation is provably the same logical operation
+ * (see docs/RETRY_POLICY.md).
+ */
 @RestController
 @RequestMapping("/api/v1/payments")
 public class PaymentController {
@@ -32,13 +42,23 @@ public class PaymentController {
         this.paymentService = paymentService;
     }
 
+    private static <T> CommandResult<T> run(Supplier<CommandResult<T>> work, String idempotencyKey) {
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            return RetryHelper.executeWithTransientRetry(work::get);
+        }
+        return work.get();
+    }
+
+    private static <T> ResponseEntity<T> respond(CommandResult<T> result) {
+        return ResponseEntity.status(result.httpStatus()).body(result.body());
+    }
+
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping
     public ResponseEntity<PaymentResponse> create(
             @Valid @RequestBody CreatePaymentRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-            .body(paymentService.createPayment(req, idempotencyKey));
+        return respond(run(() -> paymentService.createPayment(req, idempotencyKey), idempotencyKey));
     }
 
     @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
@@ -59,32 +79,32 @@ public class PaymentController {
 
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/{id}/authorize")
-    public PaymentResponse authorize(@PathVariable UUID id,
+    public ResponseEntity<PaymentResponse> authorize(@PathVariable UUID id,
             @RequestBody(required = false) PaymentActionRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
-        return paymentService.authorize(id, req, idempotencyKey);
+        return respond(run(() -> paymentService.authorize(id, req, idempotencyKey), idempotencyKey));
     }
 
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/{id}/capture")
-    public PaymentResponse capture(@PathVariable UUID id,
+    public ResponseEntity<PaymentResponse> capture(@PathVariable UUID id,
             @RequestBody(required = false) PaymentActionRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
-        return paymentService.capture(id, req, idempotencyKey);
+        return respond(run(() -> paymentService.capture(id, req, idempotencyKey), idempotencyKey));
     }
 
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/{id}/void")
-    public PaymentResponse voidPayment(@PathVariable UUID id,
+    public ResponseEntity<PaymentResponse> voidPayment(@PathVariable UUID id,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
-        return paymentService.voidPayment(id, idempotencyKey);
+        return respond(run(() -> paymentService.voidPayment(id, idempotencyKey), idempotencyKey));
     }
 
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/{id}/refund")
-    public PaymentResponse refund(@PathVariable UUID id,
+    public ResponseEntity<PaymentResponse> refund(@PathVariable UUID id,
             @RequestBody(required = false) PaymentActionRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
-        return paymentService.refund(id, req, idempotencyKey);
+        return respond(run(() -> paymentService.refund(id, req, idempotencyKey), idempotencyKey));
     }
 }

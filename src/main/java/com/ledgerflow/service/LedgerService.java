@@ -14,12 +14,14 @@ import com.ledgerflow.domain.FinancialAdjustment;
 import com.ledgerflow.repository.JournalEntryRepository;
 import com.ledgerflow.repository.LedgerAccountRepository;
 import com.ledgerflow.repository.PaymentRepository;
+import com.ledgerflow.repository.SettlementBatchRepository;
 import com.ledgerflow.security.MerchantScopeService;
 import com.ledgerflow.security.TenantContextHolder;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -36,16 +38,22 @@ public class LedgerService {
     private final JournalEntryRepository journalEntryRepository;
     private final LedgerAccountRepository accountRepository;
     private final PaymentRepository paymentRepository;
+    private final SettlementBatchRepository settlementBatchRepository;
     private final MerchantScopeService merchantScopeService;
+    private final Clock clock;
 
     public LedgerService(JournalEntryRepository journalEntryRepository,
                          LedgerAccountRepository accountRepository,
                          PaymentRepository paymentRepository,
-                         MerchantScopeService merchantScopeService) {
+                         SettlementBatchRepository settlementBatchRepository,
+                         MerchantScopeService merchantScopeService,
+                         Clock clock) {
         this.journalEntryRepository = journalEntryRepository;
         this.accountRepository = accountRepository;
         this.paymentRepository = paymentRepository;
+        this.settlementBatchRepository = settlementBatchRepository;
         this.merchantScopeService = merchantScopeService;
+        this.clock = clock;
     }
 
     /** Chart of accounts is per tenant (V4). */
@@ -60,7 +68,7 @@ public class LedgerService {
     }
 
     private String nextEntryRef() {
-        return "JE-" + LocalDate.now() + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        return "JE-" + LocalDate.now(clock) + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
     }
 
     private JournalEntryLine line(JournalEntry entry, LedgerAccount account,
@@ -161,6 +169,29 @@ public class LedgerService {
         return journalEntryRepository.save(entry);
     }
 
+    /** Payout (simulated, roadmap M4): Dr Settlement Clearing net /
+     *  Cr Processor Receivable net — the processor pays the settled
+     *  amount out of what it collected. Called in the same transaction
+     *  as the SUCCEEDED payout attempt, so the posting is made exactly
+     *  once: a second success for the same batch is rejected before it
+     *  can post (service check + partial unique index in V6). */
+    @Transactional
+    public JournalEntry postPayout(SettlementBatch batch) {
+        LedgerAccount clearing = account(LedgerAccount.SETTLEMENT_CLEARING);
+        LedgerAccount receivable = account(LedgerAccount.PROCESSOR_RECEIVABLE);
+        JournalEntry entry = new JournalEntry();
+        entry.setEntryRef(nextEntryRef());
+        entry.setBusinessType("PAYOUT");
+        entry.setBusinessRef(batch.getId().toString());
+        entry.setDescription("Payout " + batch.getBatchRef() + " (" + Money.format(batch.getNetPayablePaise()) + ")");
+        entry.setLines(List.of(
+            line(entry, clearing, batch.getNetPayablePaise(), 0, "Settlement clearing paid out"),
+            line(entry, receivable, 0, batch.getNetPayablePaise(), "Processor receivable reduced")));
+        stampTenant(entry);
+        if (!entry.isBalanced()) throw new IllegalStateException("Payout entry unbalanced");
+        return journalEntryRepository.save(entry);
+    }
+
     /** Correction: a reversing entry with swapped debits/credits. The original
      *  entry is never edited or deleted. */
     @Transactional
@@ -224,7 +255,17 @@ public class LedgerService {
         merchantScopeService.requireMerchantAccess(tenantId, merchantId);
         List<Payment> payments = paymentRepository
             .findByTenantIdAndMerchantId(tenantId, merchantId, PageRequest.of(0, 1000)).getContent();
-        List<String> refs = payments.stream().map(p -> p.getId().toString()).toList();
+        // Business refs are payment ids AND settlement batch ids: settlement
+        // and payout entries are keyed by batch id, and omitting them made
+        // the ledger view (and its payable balance) wrong after a
+        // settlement — the balance stayed at the pre-settlement figure
+        // because the Dr Merchant Payable settlement posting was invisible
+        // (found by live verification, 2026-12-06; pre-existing since the
+        // settlement posting was introduced, not a Phase 2 regression).
+        List<String> refs = new java.util.ArrayList<>(
+            payments.stream().map(p -> p.getId().toString()).toList());
+        refs.addAll(settlementBatchRepository.findByTenantIdAndMerchantId(tenantId, merchantId)
+            .stream().map(b -> b.getId().toString()).toList());
         List<JournalEntry> entries = refs.isEmpty() ? List.of()
             : journalEntryRepository.findByTenantIdAndBusinessRefInOrderByPostedAtAsc(tenantId, refs);
         long balance = entries.stream()

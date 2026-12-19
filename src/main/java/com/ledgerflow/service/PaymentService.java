@@ -20,26 +20,36 @@ import com.ledgerflow.repository.RefundApprovalRepository;
 import com.ledgerflow.security.AuthorizationService;
 import com.ledgerflow.security.MerchantScopeService;
 import com.ledgerflow.security.Permissions;
-import com.ledgerflow.security.TenantContextHolder;
 import com.ledgerflow.security.TenantContextResolver;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.time.Instant;
+import java.time.Clock;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Payment lifecycle + ledger posting. Every mutating method:
- *  1. honours Idempotency-Key (replay or 409),
+ *  1. honours Idempotency-Key (claim / replay / 409 — see
+ *     {@link IdempotencyService}; a replay returns the STORED status),
  *  2. locks the payment row (pessimistic write) so concurrent operations serialise,
  *  3. validates the lifecycle transition,
  *  4. changes state AND posts the balanced journal entry in ONE transaction,
- *  5. records the attempt and an audit log entry.
+ *  5. records the attempt, an audit log entry and an outbox event.
+ *
+ * <p>Time comes from the injected {@link Clock}, never {@code Instant.now()}
+ * inline, so tests can fix time. Refund approvals above the tenant
+ * threshold are recorded in their own REQUIRES_NEW transaction: the
+ * refund method answers 202 by throwing, which rolls its own transaction
+ * back, and the approval must survive that (Phase 1 stored the approval
+ * in the same transaction and it was silently lost).
  */
 @Service
 public class PaymentService {
@@ -55,6 +65,9 @@ public class PaymentService {
     private final AuthorizationService authz;
     private final MerchantScopeService scope;
     private final RefundApprovalRepository refundApprovalRepository;
+    private final OutboxService outboxService;
+    private final Clock clock;
+    private final TransactionTemplate requiresNew;
 
     public PaymentService(PaymentRepository paymentRepository,
                           PaymentAttemptRepository attemptRepository,
@@ -66,7 +79,10 @@ public class PaymentService {
                           TenantContextResolver resolver,
                           AuthorizationService authz,
                           MerchantScopeService scope,
-                          RefundApprovalRepository refundApprovalRepository) {
+                          RefundApprovalRepository refundApprovalRepository,
+                          OutboxService outboxService,
+                          Clock clock,
+                          PlatformTransactionManager transactionManager) {
         this.paymentRepository = paymentRepository;
         this.attemptRepository = attemptRepository;
         this.merchantService = merchantService;
@@ -78,6 +94,10 @@ public class PaymentService {
         this.authz = authz;
         this.scope = scope;
         this.refundApprovalRepository = refundApprovalRepository;
+        this.outboxService = outboxService;
+        this.clock = clock;
+        this.requiresNew = new TransactionTemplate(transactionManager);
+        this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     private UUID tenantId() {
@@ -86,17 +106,25 @@ public class PaymentService {
 
     // ------------------------------------------------------------ create
     @Transactional
-    public PaymentResponse createPayment(CreatePaymentRequest req, String idempotencyKey) {
+    public CommandResult<PaymentResponse> createPayment(CreatePaymentRequest req, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.PAYMENTS_CREATE);
         scope.requireMerchantAccess(tenantId, req.merchantId());
-        String body = req.merchantId() + "|" + req.merchantReference() + "|" + req.amountPaise();
-        String hash = IdempotencyService.sha256Hex(body);
-        Optional<PaymentResponse> replay = idempotencyService.replay(
-            idempotencyKey, req.merchantId().toString(), "CREATE_PAYMENT", hash, PaymentResponse.class);
-        if (replay.isPresent()) return replay.get();
+        String currency = req.currency() == null ? Money.CURRENCY : req.currency();
+        String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(
+            "merchantId", req.merchantId().toString(),
+            "merchantReference", req.merchantReference(),
+            "amountPaise", req.amountPaise(),
+            "currency", currency));
+        String legacy = IdempotencyService.legacyHash(req.merchantId().toString(),
+            req.merchantReference(), String.valueOf(req.amountPaise()));
+        var claim = idempotencyService.claim(idempotencyKey, req.merchantId().toString(),
+            "CREATE_PAYMENT", canonical, legacy, PaymentResponse.class);
+        if (claim.replayed()) return CommandResult.replayed(claim.body(), claim.httpStatus());
+        idempotencyService.releaseOnRollback(idempotencyKey, req.merchantId().toString(),
+            "CREATE_PAYMENT", canonical, legacy);
 
-        if (!Money.CURRENCY.equals(req.currency() == null ? Money.CURRENCY : req.currency())) {
+        if (!Money.CURRENCY.equals(currency)) {
             throw ApiException.badRequest("Only INR is supported in v1");
         }
         var merchant = merchantService.getOrThrow(req.merchantId());
@@ -111,21 +139,13 @@ public class PaymentService {
         payment.setMerchant(merchant);
         payment.setMerchantReference(req.merchantReference());
         payment.setAmountPaise(req.amountPaise());
-        payment.setStatus(PaymentStatus.CREATED);
         payment = paymentRepository.save(payment);
         PaymentResponse response = toResponse(payment);
-        try {
-            idempotencyService.store(idempotencyKey, req.merchantId().toString(),
-                "CREATE_PAYMENT", hash, response, HttpStatus.CREATED.value());
-        } catch (DataIntegrityViolationException e) {
-            // A concurrent request with the same key won the race: replay its result.
-            return idempotencyService.replay(idempotencyKey, req.merchantId().toString(),
-                    "CREATE_PAYMENT", hash, PaymentResponse.class)
-                .orElseThrow(() -> ApiException.conflict("Duplicate idempotency key"));
-        }
+        idempotencyService.complete(idempotencyKey, req.merchantId().toString(),
+            "CREATE_PAYMENT", canonical, legacy, response, HttpStatus.CREATED.value());
         auditService.log("PAYMENT_CREATED", "Payment", payment.getId().toString(),
             "Payment " + payment.getMerchantReference() + " " + Money.format(payment.getAmountPaise()));
-        return response;
+        return CommandResult.created(response);
     }
 
     // ------------------------------------------------------------ read
@@ -174,13 +194,20 @@ public class PaymentService {
 
     // ------------------------------------------------------------ authorize
     @Transactional
-    public PaymentResponse authorize(UUID id, PaymentActionRequest req, String idempotencyKey) {
+    public CommandResult<PaymentResponse> authorize(UUID id, PaymentActionRequest req, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.PAYMENTS_AUTHORIZE);
-        String hash = IdempotencyService.sha256Hex("AUTHORIZE|" + id + "|" + (req == null ? "" : req.amountPaise()));
-        Optional<PaymentResponse> replay = idempotencyService.replay(
-            idempotencyKey, id.toString(), "AUTHORIZE", hash, PaymentResponse.class);
-        if (replay.isPresent()) return replay.get();
+        String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(
+            "paymentId", id.toString(),
+            "amountPaise", req == null ? null : req.amountPaise(),
+            "simulateFailure", req != null && Boolean.TRUE.equals(req.simulateFailure())));
+        String legacy = IdempotencyService.legacyHash("AUTHORIZE", id.toString(),
+            req == null ? "" : String.valueOf(req.amountPaise()));
+        var claim = idempotencyService.claim(idempotencyKey, id.toString(),
+            "AUTHORIZE", canonical, legacy, PaymentResponse.class);
+        if (claim.replayed()) return CommandResult.replayed(claim.body(), claim.httpStatus());
+        idempotencyService.releaseOnRollback(idempotencyKey, id.toString(),
+            "AUTHORIZE", canonical, legacy);
 
         Payment payment = lockOrThrow(id);
         scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
@@ -193,26 +220,33 @@ public class PaymentService {
             throw ApiException.unprocessable("Simulated processor declined the authorisation");
         }
         payment.setStatus(PaymentStatus.AUTHORIZED);
-        payment.setAuthorizedAt(Instant.now());
+        payment.setAuthorizedAt(java.time.Instant.now(clock));
         payment = paymentRepository.save(payment);
         recordAttempt(payment, AttemptType.AUTHORIZATION, AttemptStatus.SUCCESS,
             payment.getAmountPaise(), null);
         PaymentResponse response = toResponse(payment);
-        storeIdempotency(idempotencyKey, id, "AUTHORIZE", hash, response);
+        idempotencyService.complete(idempotencyKey, id.toString(),
+            "AUTHORIZE", canonical, legacy, response, HttpStatus.OK.value());
         auditService.log("PAYMENT_AUTHORIZED", "Payment", id.toString(), "Authorised " + Money.format(payment.getAmountPaise()));
-        return response;
+        return CommandResult.ok(response);
     }
 
     // ------------------------------------------------------------ capture
     @Transactional
-    public PaymentResponse capture(UUID id, PaymentActionRequest req, String idempotencyKey) {
+    public CommandResult<PaymentResponse> capture(UUID id, PaymentActionRequest req, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.PAYMENTS_CAPTURE);
         long amount = req != null && req.amountPaise() != null ? req.amountPaise() : -1;
-        String hash = IdempotencyService.sha256Hex("CAPTURE|" + id + "|" + amount);
-        Optional<PaymentResponse> replay = idempotencyService.replay(
-            idempotencyKey, id.toString(), "CAPTURE", hash, PaymentResponse.class);
-        if (replay.isPresent()) return replay.get();
+        String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(
+            "paymentId", id.toString(),
+            "amountPaise", req == null ? null : req.amountPaise(),
+            "simulateFailure", req != null && Boolean.TRUE.equals(req.simulateFailure())));
+        String legacy = IdempotencyService.legacyHash("CAPTURE", id.toString(), String.valueOf(amount));
+        var claim = idempotencyService.claim(idempotencyKey, id.toString(),
+            "CAPTURE", canonical, legacy, PaymentResponse.class);
+        if (claim.replayed()) return CommandResult.replayed(claim.body(), claim.httpStatus());
+        idempotencyService.releaseOnRollback(idempotencyKey, id.toString(),
+            "CAPTURE", canonical, legacy);
 
         Payment payment = lockOrThrow(id);
         scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
@@ -229,28 +263,38 @@ public class PaymentService {
         payment.setCapturedPaise(captureAmount);
         payment.setFeePaise(Money.feeFor(captureAmount));
         payment.setStatus(PaymentStatus.CAPTURED);
-        payment.setCapturedAt(Instant.now());
+        payment.setCapturedAt(java.time.Instant.now(clock));
         payment = paymentRepository.save(payment);
         // Ledger posting happens in the same transaction: a posting failure
         // rolls back the status change too.
         ledgerService.postCapture(payment);
         recordAttempt(payment, AttemptType.CAPTURE, AttemptStatus.SUCCESS, captureAmount, null);
+        outboxService.write("PAYMENT_CAPTURED", "Payment", payment.getId().toString(), Map.of(
+            "paymentId", payment.getId().toString(),
+            "merchantReference", payment.getMerchantReference(),
+            "capturedPaise", captureAmount,
+            "feePaise", payment.getFeePaise()));
         PaymentResponse response = toResponse(payment);
-        storeIdempotency(idempotencyKey, id, "CAPTURE", hash, response);
+        idempotencyService.complete(idempotencyKey, id.toString(),
+            "CAPTURE", canonical, legacy, response, HttpStatus.OK.value());
         auditService.log("PAYMENT_CAPTURED", "Payment", id.toString(),
             "Captured " + Money.format(captureAmount) + ", fee " + Money.format(payment.getFeePaise()));
-        return response;
+        return CommandResult.ok(response);
     }
 
     // ------------------------------------------------------------ void
     @Transactional
-    public PaymentResponse voidPayment(UUID id, String idempotencyKey) {
+    public CommandResult<PaymentResponse> voidPayment(UUID id, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.PAYMENTS_VOID);
-        String hash = IdempotencyService.sha256Hex("VOID|" + id);
-        Optional<PaymentResponse> replay = idempotencyService.replay(
-            idempotencyKey, id.toString(), "VOID", hash, PaymentResponse.class);
-        if (replay.isPresent()) return replay.get();
+        String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(
+            "paymentId", id.toString()));
+        String legacy = IdempotencyService.legacyHash("VOID", id.toString());
+        var claim = idempotencyService.claim(idempotencyKey, id.toString(),
+            "VOID", canonical, legacy, PaymentResponse.class);
+        if (claim.replayed()) return CommandResult.replayed(claim.body(), claim.httpStatus());
+        idempotencyService.releaseOnRollback(idempotencyKey, id.toString(),
+            "VOID", canonical, legacy);
 
         Payment payment = lockOrThrow(id);
         scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
@@ -259,21 +303,28 @@ public class PaymentService {
         payment = paymentRepository.save(payment);
         recordAttempt(payment, AttemptType.VOID, AttemptStatus.SUCCESS, null, null);
         PaymentResponse response = toResponse(payment);
-        storeIdempotency(idempotencyKey, id, "VOID", hash, response);
+        idempotencyService.complete(idempotencyKey, id.toString(),
+            "VOID", canonical, legacy, response, HttpStatus.OK.value());
         auditService.log("PAYMENT_VOIDED", "Payment", id.toString(), "Authorisation voided");
-        return response;
+        return CommandResult.ok(response);
     }
 
     // ------------------------------------------------------------ refund
     @Transactional
-    public PaymentResponse refund(UUID id, PaymentActionRequest req, String idempotencyKey) {
+    public CommandResult<PaymentResponse> refund(UUID id, PaymentActionRequest req, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.REFUNDS_REQUEST);
         long amount = req != null && req.amountPaise() != null ? req.amountPaise() : -1;
-        String hash = IdempotencyService.sha256Hex("REFUND|" + id + "|" + amount);
-        Optional<PaymentResponse> replay = idempotencyService.replay(
-            idempotencyKey, id.toString(), "REFUND", hash, PaymentResponse.class);
-        if (replay.isPresent()) return replay.get();
+        String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(
+            "paymentId", id.toString(),
+            "amountPaise", req == null ? null : req.amountPaise(),
+            "simulateFailure", req != null && Boolean.TRUE.equals(req.simulateFailure())));
+        String legacy = IdempotencyService.legacyHash("REFUND", id.toString(), String.valueOf(amount));
+        var claim = idempotencyService.claim(idempotencyKey, id.toString(),
+            "REFUND", canonical, legacy, PaymentResponse.class);
+        if (claim.replayed()) return CommandResult.replayed(claim.body(), claim.httpStatus());
+        idempotencyService.releaseOnRollback(idempotencyKey, id.toString(),
+            "REFUND", canonical, legacy);
 
         Payment payment = lockOrThrow(id);
         scope.requireMerchantAccess(tenantId, payment.getMerchant().getId());
@@ -295,42 +346,81 @@ public class PaymentService {
         // It waits for a DIFFERENT Operations Manager to approve it.
         long threshold = resolver.refundApprovalThresholdPaise();
         if (refundAmount > threshold) {
+            var pending = refundApprovalRepository
+                .findByTenantIdAndPaymentIdAndAmountPaiseAndStatus(
+                    tenantId, id, refundAmount, "PENDING");
+            RefundApproval approval = pending.orElseGet(() ->
+                recordRefundApproval(tenantId, payment, refundAmount, idempotencyKey));
+            throw new ApiException(HttpStatus.ACCEPTED,
+                "Refund of " + Money.format(refundAmount)
+                    + " exceeds the approval threshold and needs an Operations Manager "
+                    + "to approve it (approval " + approval.getId() + ")");
+        }
+        return executeRefundInternal(id, refundAmount, idempotencyKey,
+            req != null && Boolean.TRUE.equals(req.simulateFailure()),
+            new IdempotencyService.Hashes(canonical, legacy));
+    }
+
+    /**
+     * Records an above-threshold refund approval in its own REQUIRES_NEW
+     * transaction, together with its audit entry. This method's caller
+     * answers 202 by throwing, which rolls the caller's transaction back;
+     * recording here is what makes the approval (and its id) survive.
+     * The client's idempotency key is stored on the approval so the
+     * eventual execution can complete it (see AdjustmentService).
+     */
+    private RefundApproval recordRefundApproval(UUID tenantId, Payment payment,
+                                                long refundAmount, String idempotencyKey) {
+        return requiresNew.execute(status -> {
             var principal = TenantContextResolver.currentPrincipal();
             RefundApproval approval = new RefundApproval();
             approval.setTenantId(tenantId);
-            approval.setPaymentId(id);
+            approval.setPaymentId(payment.getId());
             approval.setMerchantId(payment.getMerchant().getId());
             approval.setAmountPaise(refundAmount);
             approval.setRequestedBy(principal == null ? new UUID(0L, 0L) : principal.getUserId());
             approval.setRequestedByEmail(principal == null ? "system" : principal.getUsername());
-            refundApprovalRepository.save(approval);
+            approval.setIdempotencyKey(idempotencyKey);
+            approval = refundApprovalRepository.save(approval);
             auditService.logRich("REFUND_APPROVAL_REQUESTED", "RefundApproval",
                 approval.getId().toString(),
-                "Refund of " + refundAmount + " paise exceeds the approval threshold "
-                    + threshold + " paise; approval required",
+                "Refund of " + refundAmount + " paise exceeds the approval threshold; approval required",
                 tenantId, "SUCCESS", null, null);
-            throw new ApiException(org.springframework.http.HttpStatus.ACCEPTED,
-                "Refund of " + com.ledgerflow.domain.Money.format(refundAmount)
-                    + " exceeds the approval threshold and needs an Operations Manager "
-                    + "to approve it (approval " + approval.getId() + ")");
-        }
-        return executeRefund(id, refundAmount, idempotencyKey,
-            req != null && Boolean.TRUE.equals(req.simulateFailure()));
+            return approval;
+        });
     }
 
     /**
      * Executes a refund that has already passed the threshold / approval
      * checks. Called by {@link #refund} for below-threshold refunds and
      * by AdjustmentService after a manager approves a high-value refund.
+     * The approval path claims the key itself; the direct path is called
+     * with the claim already held by {@link #refund}.
      */
     @Transactional
-    public PaymentResponse executeRefund(UUID id, long refundAmount, String idempotencyKey,
-                                        boolean simulateFailure) {
-        String hash = IdempotencyService.sha256Hex("REFUND|" + id + "|" + refundAmount);
-        Optional<PaymentResponse> replay = idempotencyService.replay(
-            idempotencyKey, id.toString(), "REFUND", hash, PaymentResponse.class);
-        if (replay.isPresent()) return replay.get();
+    public CommandResult<PaymentResponse> executeRefund(UUID id, long refundAmount, String idempotencyKey,
+                                                        boolean simulateFailure) {
+        var hashes = idempotencyService.refundHashes(id, refundAmount, simulateFailure);
+        var claim = idempotencyService.claim(idempotencyKey, id.toString(),
+            "REFUND", hashes.canonical(), hashes.legacy(), PaymentResponse.class);
+        if (claim.replayed()) return CommandResult.replayed(claim.body(), claim.httpStatus());
+        idempotencyService.releaseOnRollback(idempotencyKey, id.toString(),
+            "REFUND", hashes.canonical(), hashes.legacy());
+        return executeRefundInternal(id, refundAmount, idempotencyKey, simulateFailure, hashes);
+    }
 
+    /**
+     * The refund itself. Assumes the idempotency claim is already held
+     * (by {@link #refund} or {@link #executeRefund}) and completes it
+     * with the given hashes — the hashes of the request as the client
+     * sent it, so a replay compares the same function.
+     * Kept separate so the two entry points share one execution path and
+     * one completion point.
+     */
+    private CommandResult<PaymentResponse> executeRefundInternal(UUID id, long refundAmount,
+                                                                 String idempotencyKey,
+                                                                 boolean simulateFailure,
+                                                                 IdempotencyService.Hashes hashes) {
         Payment payment = lockOrThrow(id);
         if (payment.getStatus() != PaymentStatus.CAPTURED
                 && payment.getStatus() != PaymentStatus.PARTIALLY_REFUNDED) {
@@ -355,11 +445,17 @@ public class PaymentService {
         payment = paymentRepository.save(payment);
         ledgerService.postRefund(payment, refundAmount, feeRefund);
         recordAttempt(payment, AttemptType.REFUND, AttemptStatus.SUCCESS, refundAmount, null);
+        outboxService.write("PAYMENT_REFUNDED", "Payment", payment.getId().toString(), Map.of(
+            "paymentId", payment.getId().toString(),
+            "merchantReference", payment.getMerchantReference(),
+            "refundPaise", refundAmount,
+            "feeRefundPaise", feeRefund));
         PaymentResponse response = toResponse(payment);
-        storeIdempotency(idempotencyKey, id, "REFUND", hash, response);
+        idempotencyService.complete(idempotencyKey, id.toString(),
+            "REFUND", hashes.canonical(), hashes.legacy(), response, HttpStatus.OK.value());
         auditService.log("PAYMENT_REFUNDED", "Payment", id.toString(),
             "Refunded " + Money.format(refundAmount) + ", fee refund " + Money.format(feeRefund));
-        return response;
+        return CommandResult.ok(response);
     }
 
     // ------------------------------------------------------------ helpers
@@ -383,15 +479,6 @@ public class PaymentService {
         attempt.setAmountPaise(amount);
         attempt.setReason(reason);
         attemptRepository.save(attempt);
-    }
-
-    private void storeIdempotency(String key, UUID scope, String operation, String hash, Object response) {
-        try {
-            idempotencyService.store(key, scope.toString(), operation, hash, response, HttpStatus.OK.value());
-        } catch (DataIntegrityViolationException e) {
-            // Concurrent duplicate won the race; the replay path in the next
-            // call returns the stored response. Nothing to do here.
-        }
     }
 
     public static PaymentResponse toResponse(Payment p) {

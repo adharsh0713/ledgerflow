@@ -44,6 +44,7 @@ public class AdjustmentService {
     private final TenantContextResolver resolver;
     private final AuthorizationService authz;
     private final AuditService auditService;
+    private final IdempotencyService idempotencyService;
 
     public AdjustmentService(RefundApprovalRepository refundApprovalRepository,
                              FinancialAdjustmentRepository adjustmentRepository,
@@ -52,7 +53,8 @@ public class AdjustmentService {
                              LedgerService ledgerService,
                              TenantContextResolver resolver,
                              AuthorizationService authz,
-                             AuditService auditService) {
+                             AuditService auditService,
+                             IdempotencyService idempotencyService) {
         this.refundApprovalRepository = refundApprovalRepository;
         this.adjustmentRepository = adjustmentRepository;
         this.paymentRepository = paymentRepository;
@@ -61,6 +63,7 @@ public class AdjustmentService {
         this.resolver = resolver;
         this.authz = authz;
         this.auditService = auditService;
+        this.idempotencyService = idempotencyService;
     }
 
     // ------------------------------------------------------- refund approvals
@@ -100,7 +103,18 @@ public class AdjustmentService {
             "High-value refund approved for payment " + approval.getPaymentId(),
             tenantId, "SUCCESS", null, null);
         PaymentResponse response = paymentService.executeRefund(
-            approval.getPaymentId(), approval.getAmountPaise(), null, false);
+            approval.getPaymentId(), approval.getAmountPaise(), null, false).body();
+        // Complete the ORIGINAL client's idempotency key (recorded on the
+        // approval when it was requested): a later retry of the original
+        // refund request replays this executed refund instead of failing.
+        // The key's claim was released when the 202 rolled back, so this
+        // stores the result directly in this transaction.
+        var hashes = idempotencyService.refundHashes(
+            approval.getPaymentId(), approval.getAmountPaise(), false);
+        idempotencyService.complete(approval.getIdempotencyKey(),
+            approval.getPaymentId().toString(), "REFUND",
+            hashes.canonical(), hashes.legacy(), response,
+            org.springframework.http.HttpStatus.OK.value());
         approval.setStatus("EXECUTED");
         refundApprovalRepository.save(approval);
         return response;

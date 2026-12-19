@@ -36,6 +36,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -62,6 +63,7 @@ public class ReconciliationService {
     private final AuthorizationService authz;
     private final MerchantScopeService scope;
     private final TenantEntitlementRepository entitlementRepository;
+    private final OutboxService outboxService;
 
     public ReconciliationService(StatementImportRepository importRepository,
                                  StatementLineRepository lineRepository,
@@ -73,7 +75,8 @@ public class ReconciliationService {
                                  TenantContextResolver resolver,
                                  AuthorizationService authz,
                                  MerchantScopeService scope,
-                                 TenantEntitlementRepository entitlementRepository) {
+                                 TenantEntitlementRepository entitlementRepository,
+                                 OutboxService outboxService) {
         this.importRepository = importRepository;
         this.lineRepository = lineRepository;
         this.matchRepository = matchRepository;
@@ -85,6 +88,7 @@ public class ReconciliationService {
         this.authz = authz;
         this.scope = scope;
         this.entitlementRepository = entitlementRepository;
+        this.outboxService = outboxService;
     }
 
     private UUID tenantId() {
@@ -267,6 +271,12 @@ public class ReconciliationService {
         importRecord.setMatchedCount(matched);
         importRecord.setExceptionCount(exceptions);
         importRecord = importRepository.save(importRecord);
+        outboxService.write("STATEMENT_IMPORTED", "StatementImport", importRecord.getId().toString(), Map.of(
+            "statementImportId", importRecord.getId().toString(),
+            "fileHash", fileHash,
+            "totalRows", rows.size(),
+            "matchedCount", matched,
+            "exceptionCount", exceptions));
         auditService.log("STATEMENT_IMPORTED", "StatementImport", importRecord.getId().toString(),
             "Imported " + fileName + ": " + matched + " matched, " + exceptions + " exceptions");
         return toResponse(importRecord, false);

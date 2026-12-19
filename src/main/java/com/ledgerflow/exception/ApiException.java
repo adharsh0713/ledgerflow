@@ -5,14 +5,31 @@ import org.springframework.http.HttpStatus;
 /** Business error carrying the HTTP status the client should see. */
 public class ApiException extends RuntimeException {
     private final HttpStatus status;
+    /** Stable machine-readable error code, e.g. IDEMPOTENCY_IN_PROGRESS.
+     *  Null for errors that predate codes; the handler omits it then. */
+    private final String code;
 
     public ApiException(HttpStatus status, String message) {
+        this(status, null, message);
+    }
+
+    public ApiException(HttpStatus status, String code, String message) {
         super(message);
         this.status = status;
+        this.code = code;
     }
 
     public HttpStatus getStatus() {
         return status;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    /** Error with a stable machine-readable code (see docs/RETRY_POLICY.md). */
+    public static ApiException withCode(HttpStatus status, String code, String message) {
+        return new ApiException(status, code, message);
     }
 
     public static ApiException notFound(String what) {

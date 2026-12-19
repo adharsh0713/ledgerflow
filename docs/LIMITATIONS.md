@@ -5,13 +5,21 @@
 - **Single currency (INR).** No multi-currency, FX, or tax handling.
 - **Refunds after settlement are rejected in v1.** Post-settlement
   refunds need a separate adjustment flow.
-- **No payout execution.** Settlement moves money to Settlement Clearing;
-  the actual bank payout is out of scope.
-- **MERCHANT_VIEWER is not scoped to one merchant** in v1 — any
-  authenticated viewer can read any merchant's ledger. Enforce
-  per-merchant scoping before any multi-tenant use.
-- **Demo auth only.** In-memory users, HTTP Basic, demo passwords.
-  Use a real identity provider in production.
+- **No real bank payout.** The payout lifecycle exists in simulated
+  form (attempts with retry, abandon → FAILED batch, payout posting
+  exactly once on success), but no money moves to a bank account.
+- **Settlement preview and payout endpoints have no console UI yet.**
+  They are API-only in Phase 2; the console still offers create +
+  lookup for settlements.
+- **Outbox is write-only.** `outbox_events` is written in the same
+  transaction as capture/refund/settlement/import, but no worker reads
+  it yet, so no notifications or exports are produced from it. The
+  claim/lease protocol for the future worker is defined in
+  docs/OUTBOX.md.
+- **Demo auth credentials are seeded.** Auth is DB-backed with cookie
+  sessions and CSRF (Phase 1), but the demo users (`operator`,
+  `auditor`, `merchant`) still exist with demo passwords in the
+  default tenant. Use a real identity provider in production.
 - **Console is a demo UI, not a full product.** A static role-based
   console (`console.html` + `app.js`) is served by the app for merchants,
   payments, ledger, settlements, reconciliation and exceptions. The
@@ -24,3 +32,14 @@
 - **Security authorisation tests** (MockMvc + `@WithMockUser`) are not
   yet written; roles are enforced by `@PreAuthorize` and covered
   manually in the demo.
+- **Reliability integration tests are authored, not executed.** The
+  Phase 2 tests in `ReliabilityIntegrationTest.java` need Docker, which
+  the sandbox does not have; they were compile-checked only. Run them
+  on a Docker-enabled host before treating them as evidence.
+- **Timeouts are configured, not yet verified against live Postgres.**
+  `lock_timeout=5s` / `statement_timeout=30s` are set in
+  `application.yml` via Hikari `connection-init-sql` (SET after connect).
+  The first attempt used JDBC `-c` options and failed to boot on Neon
+  (pooled connections reject startup parameters — deploy 40381ed0,
+  2026-12-06); the connection-init-sql fix is unobserved live until the
+  redeploy boots.

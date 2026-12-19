@@ -1,7 +1,8 @@
 # ADR 0002 — Idempotency via stored responses + DB unique constraint
 
 ## Status
-Accepted.
+Accepted, superseded in part by ADR 0004 (claim-first reservation,
+in-progress 409, canonical hash v2, stored-status replay, tenant scope).
 
 ## Context
 A client may retry a request after a timeout even when the original

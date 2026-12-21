@@ -54,7 +54,7 @@ public final class Dtos {
 
     public record MerchantLedgerResponse(UUID merchantId, long merchantPayableBalancePaise,
                                          String merchantPayableBalance,
-                                         List<JournalEntryResponse> entries) {}
+                                         List<JournalEntryResponse> entries, long totalEntries) {}
 
     public record CreateSettlementRequest(
         @NotNull UUID merchantId,
@@ -91,7 +91,8 @@ public final class Dtos {
     public record ReconciliationImportResponse(UUID id, String fileName, String fileHash,
                                                String status, int totalRows, int matchedCount,
                                                int exceptionCount, boolean replayed,
-                                               Instant createdAt) {}
+                                               Instant createdAt, int processedRows,
+                                               int suppressedExceptionCount) {}
 
     public record ReconciliationExceptionResponse(UUID id, String type, String severity,
                                                   String status, UUID statementLineId,
@@ -106,4 +107,8 @@ public final class Dtos {
 
     public record PageResponse<T>(List<T> content, int page, int size,
                                   long totalElements, int totalPages) {}
+
+    /** Keyset (cursor) page: no total, no offset — the next cursor is the
+     *  last row's (createdAt, id). Null nextCursor means the end. */
+    public record CursorPageResponse<T>(List<T> content, int size, String nextCursor) {}
 }

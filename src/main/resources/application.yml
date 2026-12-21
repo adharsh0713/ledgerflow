@@ -11,6 +11,13 @@ spring:
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10
+      # Phase 3: a request waits at most 5 s for a connection, then fails
+      # with a controlled 503 (GlobalExceptionHandler maps pool exhaustion
+      # to SERVICE_UNAVAILABLE) instead of queueing unboundedly. Pool size
+      # stays 10 (Spring default, conservative — see PERFORMANCE §5: do not
+      # scale by guesswork; no pool metrics exist yet to justify more).
+      connection-timeout: 5000
+      minimum-idle: 2
       # Reliability §4: bound how long a statement may run and how long
       # it may wait for a row lock, so a stuck transaction fails fast
       # instead of holding locks indefinitely. Applied per connection with
@@ -30,7 +37,23 @@ spring:
         format_sql: true
         jdbc:
           time_zone: UTC
+          # Phase 3: JDBC batching for the reconciliation staging path
+          # (saveAll in batches of 500; the old per-row saves did 3+
+          # round trips per statement row). order_inserts/order_updates
+          # let Hibernate actually batch; batch_versioned_data covers
+          # @Version entities.
+          batch_size: 50
+          order_inserts: true
+          order_updates: true
+          batch_versioned_data: true
     open-in-view: false
+  servlet:
+    multipart:
+      # Phase 3: bound uploads. A 100k-row statement CSV is ~12 MB, so
+      # 20 MB leaves headroom while a gigabyte upload can no longer be
+      # staged in memory or on disk by the import path.
+      max-file-size: 20MB
+      max-request-size: 20MB
   flyway:
     enabled: true
     locations: classpath:db/migration

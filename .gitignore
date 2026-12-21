@@ -6,3 +6,7 @@ target/
 .vscode/
 .DS_Store
 .env
+
+# Phase 3 benchmark inputs: generated CSVs (reproducible from
+# bench/seed-bench-data.sql + bench/gen-statement.sql); not committed.
+bench/stmt-*.csv

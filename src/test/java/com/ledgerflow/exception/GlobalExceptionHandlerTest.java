@@ -66,6 +66,35 @@ class GlobalExceptionHandlerTest {
         assertCorrelationId(res);
     }
 
+    @Test
+    void poolExhaustionIs503Not500() {
+        // Phase 3: Hikari pool exhaustion is a controlled degraded 503.
+        var cause = new java.sql.SQLTransientConnectionException(
+            "HikariPool - Connection is not available, request timed out after 5000ms");
+        var ex = new org.springframework.transaction.CannotCreateTransactionException(
+            "Could not open JDBC Connection for transaction", cause);
+        ResponseEntity<Map<String, Object>> res = handler.handlePoolExhaustion(ex, request());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, res.getStatusCode());
+        assertEquals(503, res.getBody().get("status"));
+        assertEquals("POOL_EXHAUSTED", res.getBody().get("code"));
+        assertCorrelationId(res);
+    }
+
+    @Test
+    void nonPoolTransactionFailureIsStill500() {
+        // Only the pool-exhaustion cause chain maps to 503; any other
+        // CannotCreateTransactionException stays a 500, so a real bug is
+        // not disguised as degradation. Red-green: the first version of
+        // this handler mapped every CannotCreateTransactionException to
+        // 503, and this test failed on it.
+        var ex = new org.springframework.transaction.CannotCreateTransactionException(
+            "Could not open JDBC Connection for transaction",
+            new RuntimeException("something else broke"));
+        ResponseEntity<Map<String, Object>> res = handler.handlePoolExhaustion(ex, request());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, res.getStatusCode());
+        assertCorrelationId(res);
+    }
+
     private void assertCorrelationId(ResponseEntity<Map<String, Object>> res) {
         Object id = res.getBody().get("correlationId");
         assertNotNull(id, "error body must carry a correlationId");

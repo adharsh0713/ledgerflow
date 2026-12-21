@@ -10,12 +10,46 @@ A CSV statement file with header:
 ## Import rules
 1. The whole file is validated first. **Any** malformed row rejects the
    entire import with actionable errors (`line N: ...`) and nothing is
-   persisted — no partial silent import.
+   persisted — no partial silent import. Parse errors are capped at
+   100 in the message (`... and N more errors (showing first 100)`),
+   so a bad 100k-row file cannot produce a multi-megabyte error string.
 2. Duplicate `statement_ref` inside one file is a validation error.
 3. The file is identified by the **SHA-256 of its bytes**. Re-importing
    the same file returns the original import (`replayed: true`) with no
    new rows, matches or exceptions.
 4. The original imported rows are preserved exactly as imported.
+5. **Streaming, batched import (Phase 3).** The file is parsed line by
+   line from the upload stream (`BufferedReader`; the whole file is
+   never held in heap) while the SHA-256 is computed in the same pass.
+   Rows are staged in batches of 500, each batch in its own
+   transaction, with `processed_rows` persisted on the import record
+   after every batch — so a failure has a resume point and an operator
+   can watch progress via `GET /api/v1/reconciliation/imports/{id}`.
+   A live `IN_PROGRESS` import re-uploaded is a 409
+   (`IMPORT_IN_PROGRESS`); a stale `IN_PROGRESS` (older than 10 min)
+   or `FAILED` import restarts cleanly, deleting only its own staged
+   rows (derived data — lines, matches, exceptions) and re-staging
+   from the beginning. If all rows were staged but completion never
+   ran, the retry skips the batches and goes straight to completion.
+   Candidate payments are preloaded once per batch (one `IN` query
+   for ≤500 refs), never one query per row. Exact matching is done by
+   the same `StatementMatcher` rules as before; a plain SQL equality
+   join was deliberately not used because the match needs the ±2-day
+   tolerance and the ambiguity rule, which an equality join cannot
+   express without re-implementing the same logic (see the javadoc on
+   `ReconciliationService`).
+6. **Unmatched-internal scan is merchant/date-scoped (Phase 3).** The
+   old scan loaded every CAPTURED/PARTIALLY_REFUNDED payment in the
+   tenant; the new scan queries only payments whose `captured_at`
+   falls in [min value_date − tolerance, max value_date + tolerance].
+   Behaviour change: a captured payment whose capture date is far
+   outside every statement row's value-date window is no longer
+   reported as UNMATCHED_INTERNAL for that import (it could not match
+   any row in the file anyway).
+7. **Exception cap.** At most 1,000 exception rows are stored per
+   import; the excess is counted in `suppressedExceptionCount` on the
+   import record, so a pathological file cannot flood the exceptions
+   table.
 
 ## Matching policy (deterministic — see ADR 0003)
 A row matches an internal payment only if ALL hold:

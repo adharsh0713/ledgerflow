@@ -247,34 +247,42 @@ public class LedgerService {
         return journalEntryRepository.findUnbalancedEntryRefs();
     }
 
-    /** Merchant payable balance (credits - debits on account 2000) for one merchant,
-     *  derived only from that merchant's payments' journal entries. */
+    /**
+     * Merchant payable balance (credits - debits on account 2000) for one merchant.
+     *
+     * <p>Phase 3: the balance is a single SQL aggregate
+     * ({@code JournalEntryRepository.merchantPayableBalance}), not the sum
+     * of loaded entries. The old code loaded up to 1,000 payments' entries
+     * plus all their lines into the heap (one lazy load per entry, one per
+     * line's account) and summed in Java — and silently truncated the
+     * balance to the first 1,000 payments (measured on the seeded dataset:
+     * the old code reported Rs 236,099.25 for a merchant whose true payable
+     * is Rs 3,995,962.99). Entries are now paged separately
+     * ({@link #merchantLedger(UUID, int, int)}), so the balance is correct
+     * at any merchant size and the entries list is bounded.
+     */
     @Transactional(readOnly = true)
     public MerchantLedgerResponse merchantLedger(UUID merchantId) {
+        return merchantLedger(merchantId, 0, 100);
+    }
+
+    /** Paged merchant ledger: aggregate balance + one page of entries. */
+    @Transactional(readOnly = true)
+    public MerchantLedgerResponse merchantLedger(UUID merchantId, int page, int size) {
         java.util.UUID tenantId = TenantContextHolder.get();
         merchantScopeService.requireMerchantAccess(tenantId, merchantId);
-        List<Payment> payments = paymentRepository
-            .findByTenantIdAndMerchantId(tenantId, merchantId, PageRequest.of(0, 1000)).getContent();
-        // Business refs are payment ids AND settlement batch ids: settlement
-        // and payout entries are keyed by batch id, and omitting them made
-        // the ledger view (and its payable balance) wrong after a
-        // settlement — the balance stayed at the pre-settlement figure
-        // because the Dr Merchant Payable settlement posting was invisible
-        // (found by live verification, 2026-12-06; pre-existing since the
-        // settlement posting was introduced, not a Phase 2 regression).
-        List<String> refs = new java.util.ArrayList<>(
-            payments.stream().map(p -> p.getId().toString()).toList());
-        refs.addAll(settlementBatchRepository.findByTenantIdAndMerchantId(tenantId, merchantId)
-            .stream().map(b -> b.getId().toString()).toList());
-        List<JournalEntry> entries = refs.isEmpty() ? List.of()
-            : journalEntryRepository.findByTenantIdAndBusinessRefInOrderByPostedAtAsc(tenantId, refs);
-        long balance = entries.stream()
-            .flatMap(e -> e.getLines().stream())
-            .filter(l -> LedgerAccount.MERCHANT_PAYABLE.equals(l.getAccount().getCode()))
-            .mapToLong(l -> l.getCreditPaise() - l.getDebitPaise())
-            .sum();
+        long balance = journalEntryRepository.merchantPayableBalance(tenantId, merchantId);
+        var entriesPage = journalEntryRepository.findMerchantEntries(
+            tenantId, merchantId,
+            // Unsorted: the native query already orders by posted_at, id.
+            // Passing Sort.by("postedAt") made Spring Data append
+            // "order by e.postedAt" to the native SQL, which Postgres
+            // rejects (the column is posted_at). Caught by the live
+            // after-measurement, not by the mocked unit test.
+            com.ledgerflow.web.Pagination.of(page, size));
         return new MerchantLedgerResponse(merchantId, balance, Money.format(balance),
-            entries.stream().map(this::toResponse).toList());
+            entriesPage.getContent().stream().map(this::toResponse).toList(),
+            entriesPage.getTotalElements());
     }
 
     public JournalEntryResponse toResponse(JournalEntry entry) {

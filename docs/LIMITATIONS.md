@@ -26,8 +26,51 @@
   scripted demo walkthrough is still curl + `demo/demo.sh`.
 - **Reconciliation is single-file, single-currency, exact-reference
   matching.** No fuzzy matching; ambiguous records need a human.
-- **Unmatched-internal scan loads all captured payments** — fine for
-  demo scale, needs scoping at large volume.
+- **Unmatched-internal scan is merchant/date-scoped (Phase 3).** The
+  scan only covers payments whose `captured_at` falls in
+  [min value_date − tolerance, max value_date + tolerance]. A captured
+  payment whose capture date is far outside every statement row's
+  value-date window is no longer reported as UNMATCHED_INTERNAL for
+  that import.
+- **Exception rows are capped at 1,000 per import (Phase 3).** The
+  excess is counted in `suppressedExceptionCount`, not stored. The
+  import response reports `exceptionCount` (stored) +
+  `suppressedExceptionCount` (dropped); the two together equal the
+  old uncapped count.
+- **Import parse holds all validated rows in memory (Phase 3).**
+  The parse streams line by line, but `parseAndValidate` returns a
+  `List<ParsedRow>` of every row for the batch phase — peak heap was
+  413 MB for a 100k-row import. Bounded and far below the old
+  cascade blow-up, but not minimal; a fully streaming pipeline
+  would stage each batch during the parse.
+- **Rate limiting is per JVM instance (Phase 3).** Counters live in
+  memory; a restart resets them and each replica counts separately.
+  Limits are abuse control, not billing.
+- **Pool-exhaustion 503 does not cover the session filter (Phase 3,
+  known gap).** When the pool is exhausted, a request that fails
+  inside `SessionAuthenticationFilter` (session lookup) falls through
+  to a 401 with an empty body, because the filter swallows the
+  exception; only failures past the filter reach the 503
+  `POOL_EXHAUSTED` handler. Measured live 2026-12-06: 200 concurrent
+  ledger requests against a 2-connection pool returned 149×200,
+  35×503 `POOL_EXHAUSTED`, 16×401 (all 16 shared one session cookie).
+  A future fix should let pool errors propagate as 503 from the
+  filter; not changed in Phase 3 because filter error handling is
+  auth-critical.
+- **Per-request BCrypt cost (Phase 3, measured).** HTTP Basic auth
+  re-verifies the BCrypt password hash on every request: 25
+  concurrent Basic-auth detail reads measured a median of 2.3 s on
+  the 1.5-CPU sandbox, vs 0.20 s on a session cookie. Clients that
+  poll should log in once and reuse the session (the k6 scripts do
+  this). The load-test scripts also document a k6 v0.55.0 quirk: the
+  VU cookie jar drops a cookie after one use, so the scripts send
+  the session as an explicit `Cookie` header.
+- **Session filter writes on every request (Phase 3, observed).**
+  `SessionAuthenticationFilter` saves the session row (`lastSeenAt`)
+  on every authenticated request — one UPDATE per read. It did not
+  dominate the measured latencies, but it is write amplification on
+  the read path; throttling it (e.g. update at most once a minute)
+  is a future optimisation.
 - **No benchmarks run yet** — see BENCHMARKS.md for the plan.
 - **Security authorisation tests** (MockMvc + `@WithMockUser`) are not
   yet written; roles are enforced by `@PreAuthorize` and covered
@@ -36,6 +79,11 @@
   Phase 2 tests in `ReliabilityIntegrationTest.java` need Docker, which
   the sandbox does not have; they were compile-checked only. Run them
   on a Docker-enabled host before treating them as evidence.
+- **Performance integration tests are authored, not executed.**
+  The Phase 3 tests in `PerformanceIntegrationTest.java` (10k import,
+  aggregate ledger, keyset timeline) need Docker; compile-checked
+  only (`mvn test-compile -o` green). The same behaviours were
+  verified live against the local app instead — see BENCHMARKS.md.
 - **Timeouts are configured, not yet verified against live Postgres.**
   `lock_timeout=5s` / `statement_timeout=30s` are set in
   `application.yml` via Hikari `connection-init-sql` (SET after connect).

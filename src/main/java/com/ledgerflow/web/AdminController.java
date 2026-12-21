@@ -16,12 +16,13 @@ import com.ledgerflow.dto.AuthDtos.UpdateTenantRequest;
 import com.ledgerflow.dto.Dtos.CreateMerchantRequest;
 import com.ledgerflow.dto.Dtos.MerchantResponse;
 import com.ledgerflow.dto.Dtos.PageResponse;
+import com.ledgerflow.security.ApiRateLimiter;
 import com.ledgerflow.security.TenantContextResolver;
+import com.ledgerflow.service.AuditService;
 import com.ledgerflow.service.MerchantService;
 import com.ledgerflow.service.ReportingService;
 import com.ledgerflow.service.TenantAdminService;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -50,13 +51,16 @@ public class AdminController {
     private final MerchantService merchantService;
     private final ReportingService reportingService;
     private final TenantContextResolver resolver;
+    private final ApiRateLimiter rateLimiter;
 
     public AdminController(TenantAdminService adminService, MerchantService merchantService,
-                           ReportingService reportingService, TenantContextResolver resolver) {
+                           ReportingService reportingService, TenantContextResolver resolver,
+                           ApiRateLimiter rateLimiter) {
         this.adminService = adminService;
         this.merchantService = merchantService;
         this.reportingService = reportingService;
         this.resolver = resolver;
+        this.rateLimiter = rateLimiter;
     }
 
     // ------------------------------------------------------------- tenants
@@ -145,7 +149,7 @@ public class AdminController {
                                                         @RequestParam(defaultValue = "0") int page,
                                                         @RequestParam(defaultValue = "20") int size) {
         resolver.useTenant(tenantId);
-        return merchantService.list(PageRequest.of(page, size));
+        return merchantService.list(Pagination.of(page, size));
     }
 
     @PostMapping("/tenants/{tenantId}/merchants")
@@ -195,8 +199,9 @@ public class AdminController {
             @RequestParam(required = false) String action,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        rateLimiter.checkList(AuditService.currentActor(), "audit-events");
         resolver.useTenant(tenantId);
-        return reportingService.auditEvents(tenantId, action, PageRequest.of(page, size));
+        return reportingService.auditEvents(tenantId, action, Pagination.of(page, size));
     }
 
     @GetMapping("/tenants/{tenantId}/reports/summary")

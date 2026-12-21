@@ -34,8 +34,11 @@ POST /api/v1/merchants            # OPERATOR
 # -> 201 {id, merchantCode, name, email, status, createdAt}
 
 GET /api/v1/merchants/{id}        # any role
-GET /api/v1/merchants/{id}/ledger # any role -> {merchantId, merchantPayableBalancePaise,
-                                  #   merchantPayableBalance, entries:[...]}
+GET /api/v1/merchants/{id}/ledger?page=0&size=100 # any role
+# -> {merchantId, merchantPayableBalancePaise, merchantPayableBalance,
+#     entries:[...], totalEntries} — balance is a SQL aggregate over
+#     every Merchant Payable line (not a sum over a loaded page), and
+#     entries are paged (default size 100, max 100; see Pagination).
 ```
 
 ## Payments
@@ -52,6 +55,13 @@ POST /api/v1/payments/{id}/refund      # OPERATOR  {"amountPaise":5000}
 POST /api/v1/payments/{id}/void        # OPERATOR  (AUTHORIZED only)
 GET  /api/v1/payments/{id}             # any role
 GET  /api/v1/payments?merchantId=..&status=CAPTURED&page=0&size=20
+GET  /api/v1/payments/timeline?merchantId=..&status=CAPTURED&cursor=..&size=20
+     # keyset (cursor) pagination for the high-volume timeline path.
+     # cursor is an opaque base64url token for (createdAt, id) of the
+     # last row seen; the response is {content, size, nextCursor} and a
+     # missing nextCursor means the end of the timeline. An invalid
+     # cursor is a 400. Pages are stable under concurrent inserts
+     # (offset pages can skip or repeat rows); size is clamped to 100.
 ```
 `{"simulateFailure":true}` on authorize/capture/refund makes the simulated
 processor fail that attempt (payment stays in its previous state, except a
@@ -64,7 +74,41 @@ Retrying the original refund request after approval replays the executed
 refund. A retry before approval returns 202 referencing the same pending
 approval, not a second one.
 
-## Settlements
+## Pagination, rate limiting, and degraded mode (Phase 3)
+
+**Pagination.** Every list endpoint takes `page`/`size` and clamps
+`size` to a maximum of **100** (`Pagination.MAX_PAGE_SIZE`); a request
+above the max is served at 100, never 400 and never unbounded. A
+negative page is treated as 0; `size < 1` falls back to the default
+(20). The merchant ledger defaults to size 100 and returns
+`totalEntries` alongside the page; the settlement response caps
+`items` at 100 while `itemCount` stays the true total. The payments
+timeline additionally offers keyset pagination (see Payments above).
+
+**Rate limiting.** Fixed-window, in-memory, per actor (session user
+or Basic-auth principal, falling back to client IP):
+
+| Endpoint | Limit |
+| --- | --- |
+| Login | 5 failed attempts / 15 min + DB lock (`LoginRateLimiter`, Phase 1) |
+| Statement uploads (`POST /api/v1/reconciliation/imports`) | 10 / min |
+| Payment creates | 600 / min |
+| Expensive lists (`/payments`, `/payments/timeline`, ledger, exceptions, settlements, payouts, audit logs, merchants) | 1,200 / min |
+
+Over the limit: **429** with code `RATE_LIMITED` and a `Retry-After`
+header in seconds. The limiter is per JVM instance; it is not shared
+across replicas (see Limitations).
+
+**Pool exhaustion as a 503.** Hikari is configured with
+`connection-timeout: 5000` ms and `minimum-idle: 2` (pool size 10).
+When the pool cannot hand out a connection, the error is a **503**
+with code `POOL_EXHAUSTED` (degraded mode — retry later), not a 500
+and not an unbounded queue. Any other transaction-creation failure
+is still a 500, so a real bug is not disguised as degradation. See
+`docs/OPERATIONS.md`.
+
+**Upload bounds.** Multipart `max-file-size` / `max-request-size`
+are 20 MB (a 100k-row statement CSV is ~12 MB).
 ```bash
 POST /api/v1/settlements          # OPERATOR, Idempotency-Key supported
 {"merchantId":"<uuid>","periodStart":"2026-12-01","periodEnd":"2026-12-03"}
@@ -119,9 +163,16 @@ POST /api/v1/settlements/{id}/payouts/abandon  # OPERATOR
 ## Reconciliation
 ```bash
 POST /api/v1/reconciliation/imports   # OPERATOR, multipart form, field "file"
-# -> 201 {id, fileName, fileHash, status, totalRows, matchedCount,
-#         exceptionCount, replayed:false, createdAt}
-# Re-importing the same file -> 200, replayed:true, same id.
+# -> 201 {id, fileName, fileHash, status, totalRows, processedRows,
+#         matchedCount, exceptionCount, suppressedExceptionCount,
+#         replayed:false, createdAt}
+# status is IN_PROGRESS while batches run, COMPLETED when every row is
+# staged and matched, FAILED with errorMessage on failure. A live
+# IN_PROGRESS import re-uploaded -> 409 IMPORT_IN_PROGRESS; a stale
+# IN_PROGRESS (>10 min) or FAILED import restarts cleanly, deleting
+# only its staged rows. Re-importing the same file -> 200,
+# replayed:true, same id. Exception rows are capped at 1,000 per
+# import; the excess is counted in suppressedExceptionCount.
 
 GET /api/v1/reconciliation/imports/{id}              # any role
 GET /api/v1/reconciliation/exceptions?status=OPEN&page=0&size=20
@@ -132,11 +183,13 @@ POST /api/v1/reconciliation/exceptions/{id}/resolve  # OPERATOR only (auditor is
 ## Status codes
 201 created, 200 ok, 202 accepted (refund awaiting approval),
 400 validation / no eligible payments / malformed
-statement, 401 unauthenticated, 403 wrong role, 404 not found,
-409 conflict (invalid transition, duplicate idempotency key with a
-different body, duplicate settlement, refund after settlement,
+statement / invalid timeline cursor, 401 unauthenticated, 403 wrong role,
+404 not found, 409 conflict (invalid transition, duplicate idempotency
+key with a different body, duplicate settlement, refund after settlement,
 idempotency key in progress, second successful payout, payout on a
-FAILED batch), 422 simulated processor failure.
+FAILED batch, live import already in progress), 422 simulated processor
+failure, 429 rate limited (`RATE_LIMITED`, `Retry-After` header),
+503 pool exhausted (`POOL_EXHAUSTED` — degraded mode, retry later).
 
 ## Retry taxonomy (summary)
 

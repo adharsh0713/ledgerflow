@@ -10,6 +10,34 @@
 | `RetryHelperTest` | deadlock (40P01) and serialization failure (40001) retried up to 3 attempts with growing backoff; business conflict, validation error and plain unique violation never retried |
 | `SettlementCutoffTest` | default cutoff is period-end 23:59:59 Asia/Kolkata (2026-12-03 → 18:29:59 UTC); explicit cutoff honoured and recorded |
 | `ReconciliationServiceValidationTest` | header, integer amount, date format, duplicate ref, empty file — all rejected with line numbers |
+| `ReconciliationServiceStreamingTest` (Phase 3) | streaming parse of a 10k-row file; duplicate-ref rejection with line number; 150 bad rows → error message capped ("showing first 100", "50 more errors", < 20,000 chars) |
+| `LedgerServiceTest` (Phase 3: new test) | `merchantLedgerBalanceComesFromAggregateNotFirstThousandPayments` — balance comes from the SQL aggregate (399,596,299) while the loaded page sums to 49,000; red evidence was the measured old-code balance 23,609,925 on the same dataset |
+| `PaymentTimelineTest` (Phase 3) | keyset cursor round-trip (last row's createdAt+id), partial last page has no next cursor, invalid cursor → 400, page size clamped to 100 |
+| `PaginationTest` (Phase 3) | size clamped to 100, negative page → 0, size < 1 → default |
+| `ApiRateLimiterTest` (Phase 3) | limit enforced, separate keys independent, window expiry, 429 with code `RATE_LIMITED` |
+| `GlobalExceptionHandlerTest` (Phase 3: +2 tests) | pool-exhaustion cause chain → 503 `POOL_EXHAUSTED`; non-pool `CannotCreateTransactionException` stays 500 (red-green: the first handler version mapped every transaction failure to 503 and this test failed on it) |
+
+## Coverage (JaCoCo, Phase 3)
+
+JaCoCo 0.8.11 (`prepare-agent` + `report` on the test phase).
+Measured 2026-12-06 after the full unit run (99 tests):
+
+| Counter | Covered | Missed | Coverage |
+| --- | --- | --- | --- |
+| Lines | 642 | 2,172 | **22.8%** |
+| Instructions | 3,709 | 11,982 | 23.6% |
+| Branches | 219 | 878 | 20.0% |
+| Methods | 147 | 412 | 26.3% |
+| Classes | 50 | 75 | 40.0% |
+
+The figure is low because the unit suite covers pure logic (domain,
+matcher, validation, limiter, pagination) while the service and
+controller code is exercised mainly by the Testcontainers integration
+tests, which cannot run in the sandbox (no Docker). Do not quote a
+higher number: this is the measured one. Raising it requires running
+the integration tests on a Docker-enabled host (or CI) with JaCoCo
+attached to those runs. See `target/site/jacoco/index.html` after
+`mvn test`.
 
 ## Integration tests (real PostgreSQL via Testcontainers, needs Docker)
 `mvn test -Dtest=LedgerFlowIntegrationTest`
@@ -29,6 +57,21 @@ see below.)
 | `exactMatchReconcilesAndMismatchRaisesException` | Exact external match → matched; amount mismatch (PAY-008, 24999 vs 25000) → exception generated |
 | `reimportOfSameFileIsSafe` | Reimport same statement → no duplicate financial effect |
 | `malformedStatementIsRejectedEntirely` | Malformed statement → validation errors, no partial import |
+
+## Performance integration tests (Phase 3, real PostgreSQL via Testcontainers, needs Docker)
+`mvn test -Dtest=PerformanceIntegrationTest`
+
+**Authored in Phase 3, NOT executed: there is no Docker in the
+sandbox, so these tests were compile-checked only
+(`mvn test-compile -o` green). Never treat them as passing until they
+have actually run on a Docker-enabled host or CI.**
+
+| Test | What it proves |
+| --- | --- |
+| `tenThousandRowImportCompletesWithPersistedProgress` | 10k-row import (200 exact refs + 9,800 external) completes with status COMPLETED, processedRows 10,000, matched 200, exceptions 9,800, suppressed 0; re-import replays with the same id |
+| `ledgerBalanceIsAggregateAndEntriesArePaged` | balance equals the sum of net payables; page size 2 returns 2 entries with totalEntries 5 and the same aggregate balance |
+| `keysetTimelinePagesWithoutRepeatingRows` | walking the timeline at size 2 returns all 5 rows exactly once in 3 pages, last page has no next cursor |
+| `timelinePageSizeIsClampedToOneHundred` | requesting size 1,000,000 returns size 100 |
 
 ## Reliability integration tests (Phase 2, real PostgreSQL via Testcontainers, needs Docker)
 `mvn test -Dtest=ReliabilityIntegrationTest`

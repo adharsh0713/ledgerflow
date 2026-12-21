@@ -16,6 +16,12 @@ PostgreSQL 16, Flyway migrations, Hibernate `ddl-auto: validate`
   settlement cutoff timezone/policy, `settlement_items` uniqueness,
   `payout_attempts`, `outbox_events`, RLS on the new tables,
   `idempotency_key` on refund approvals.
+- **V7** — performance (Phase 3): import progress columns on
+  `statement_imports` (`processed_rows`, `suppressed_exception_count`,
+  `error_message`) with a safe backfill (`status='IMPORTED'` →
+  `'COMPLETED'`); three tenant-leading indexes (see Indexes (V7)).
+  No composite FKs, so no ordering hazard; the backfill touches only
+  the status label, never financial rows.
 
 ## Constraints that carry correctness (not just the app)
 | Constraint | Where | Why |
@@ -38,6 +44,40 @@ PostgreSQL 16, Flyway migrations, Hibernate `ddl-auto: validate`
 `journal_entry_lines(journal_entry_id, ledger_account_id)`,
 `settlement_items(batch, payment)`, `statement_lines(import, payment_ref)`,
 `reconciliation_exceptions(status, type)`, `audit_logs(entity_type, entity_id)`.
+
+## Indexes (V7, Phase 3) — only for measured patterns
+Each index below cites the measurement that justifies it; none was
+added speculatively. EXPLAIN ANALYZE was run on a seeded 10,000-payment
+benchmark dataset (local PostgreSQL 16.15, deterministic seed 0.42,
+~90% of rows in one merchant) — see `docs/BENCHMARKS.md` and
+`bench/baseline-explain.txt`. At 10k rows the planner still seq-scans
+the payment list (the big merchant holds ~70% of the tenant's rows, so
+the filter is not selective at this size), and the index did not change
+the 10k-row plan; the indexes are justified by the tenant-leading rule
+(RLS forces a tenant filter on every query, so tenant must lead) and
+by scale, not by a measured 10k-row plan change. The 100k-row
+EXPLAIN re-run is recorded in BENCHMARKS.md.
+
+- `idx_payments_tenant_merchant_status_created`
+  `(tenant_id, merchant_id, status, created_at, id)` — the payment
+  list and the keyset timeline (`ORDER BY created_at, id`) filter on
+  exactly this prefix; the trailing `id` makes the keyset order
+  index-ordered.
+- `idx_payments_tenant_status_captured`
+  `(tenant_id, status, captured_at)` — the reconciliation
+  unmatched-internal scan (`findUnmatchedCandidates`, capturedAt in a
+  date window) and `findByStatus` paths.
+- `idx_statement_lines_tenant_payment_ref`
+  `(tenant_id, payment_ref)` — the per-batch candidate preload
+  (`findByTenantIdAndMerchantReferenceInAndStatusIn`) and any
+  statement-line lookup by payment reference; the measured per-row
+  lookup was already an index scan at 0.04 ms, so this index keeps
+  that shape at scale rather than fixing a slow query.
+
+Hibernate JDBC batching is also configured in `application.yml`
+(`hibernate.jdbc.batch_size: 50`, `order_inserts`, `order_updates`,
+`batch_versioned_data`) so the batched import actually batches
+inserts instead of issuing one statement per row.
 
 ## Transactions and isolation
 - Default isolation (READ COMMITTED). Capture/refund take a

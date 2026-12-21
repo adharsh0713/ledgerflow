@@ -8,6 +8,7 @@ import com.ledgerflow.domain.Money;
 import com.ledgerflow.domain.Payment;
 import com.ledgerflow.domain.PaymentAttempt;
 import com.ledgerflow.domain.PaymentStatus;
+import com.ledgerflow.dto.Dtos;
 import com.ledgerflow.dto.Dtos.CreatePaymentRequest;
 import com.ledgerflow.dto.Dtos.PageResponse;
 import com.ledgerflow.dto.Dtos.PaymentActionRequest;
@@ -31,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -190,6 +192,68 @@ public class PaymentService {
         }
         return new PageResponse<>(page.map(PaymentService::toResponse).getContent(),
             page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
+    }
+
+    /**
+     * Phase 3: keyset (cursor) pagination for the high-volume payment
+     * timeline. Ordered by (createdAt, id); the cursor is the last row
+     * returned, so inserts elsewhere in the timeline never shift the page
+     * (offset pagination skips or repeats rows when new payments arrive).
+     * Merchant-scoped callers must pass merchantId: the keyset query is
+     * single-merchant, and a viewer with several merchants has no single
+     * timeline to page. Size is clamped to {@code Pagination.MAX_PAGE_SIZE}.
+     */
+    @Transactional(readOnly = true)
+    public Dtos.CursorPageResponse<PaymentResponse> listPaymentsTimeline(
+            UUID merchantId, PaymentStatus status, String cursor, int size) {
+        UUID tenantId = tenantId();
+        authz.requirePermission(tenantId, Permissions.PAYMENTS_READ);
+        java.util.Set<UUID> allowed = scope.assignedMerchantIds(tenantId);
+        if (allowed != null) {
+            if (merchantId == null) {
+                throw ApiException.badRequest(
+                    "merchantId is required for the payment timeline for merchant-scoped callers");
+            }
+            scope.requireMerchantAccess(tenantId, merchantId);
+        } else if (merchantId != null) {
+            scope.requireMerchantAccess(tenantId, merchantId);
+        }
+        int safeSize = Math.max(1, Math.min(size, com.ledgerflow.web.Pagination.MAX_PAGE_SIZE));
+        org.springframework.data.domain.Pageable pageable =
+            org.springframework.data.domain.PageRequest.of(0, safeSize);
+        List<Payment> rows;
+        if (cursor == null || cursor.isBlank()) {
+            rows = paymentRepository.findTimelineFirst(tenantId, merchantId, status, pageable);
+        } else {
+            String[] parts = decodeCursor(cursor);
+            rows = paymentRepository.findTimelineAfter(tenantId, merchantId, status,
+                java.time.Instant.ofEpochMilli(Long.parseLong(parts[0])),
+                UUID.fromString(parts[1]), pageable);
+        }
+        String nextCursor = rows.size() < safeSize ? null : encodeCursor(rows.get(rows.size() - 1));
+        return new Dtos.CursorPageResponse<>(
+            rows.stream().map(PaymentService::toResponse).toList(), safeSize, nextCursor);
+    }
+
+    /** Cursor = base64url("<createdAt epoch millis>|<payment id>"). */
+    public static String encodeCursor(Payment p) {
+        String raw = p.getCreatedAt().toEpochMilli() + "|" + p.getId();
+        return java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static String[] decodeCursor(String cursor) {
+        try {
+            String raw = new String(java.util.Base64.getUrlDecoder().decode(cursor),
+                java.nio.charset.StandardCharsets.UTF_8);
+            String[] parts = raw.split("\\|", -1);
+            if (parts.length != 2) throw new IllegalArgumentException("cursor must have 2 parts");
+            Long.parseLong(parts[0]);
+            UUID.fromString(parts[1]);
+            return parts;
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest("Invalid pagination cursor");
+        }
     }
 
     // ------------------------------------------------------------ authorize

@@ -105,12 +105,15 @@ class LedgerServiceTest {
         JournalEntryRepository journalRepo = mock(JournalEntryRepository.class);
         PaymentRepository paymentRepo = mock(PaymentRepository.class);
         SettlementBatchRepository batchRepo = mock(SettlementBatchRepository.class);
-        when(paymentRepo.findByTenantIdAndMerchantId(eq(tenantId), eq(merchantId), eq(PageRequest.of(0, 1000))))
-            .thenReturn(new PageImpl<>(List.of(payment), PageRequest.of(0, 1000), 1));
-        when(batchRepo.findByTenantIdAndMerchantId(tenantId, merchantId))
-            .thenReturn(List.of(batch));
-        when(journalRepo.findByTenantIdAndBusinessRefInOrderByPostedAtAsc(eq(tenantId), any()))
-            .thenReturn(List.of(capture, settlement, payout));
+        // Phase 3: the balance is the SQL aggregate and the entries are one
+        // page from findMerchantEntries (which covers payment-keyed AND
+        // batch-keyed entries in SQL). The old test asserted the Java refs
+        // list contained the batch id; that list no longer exists — the
+        // equivalent assertion is that the page contains JE-2/JE-3 and the
+        // aggregate balance is zero.
+        when(journalRepo.merchantPayableBalance(tenantId, merchantId)).thenReturn(0L);
+        when(journalRepo.findMerchantEntries(eq(tenantId), eq(merchantId), any()))
+            .thenReturn(new PageImpl<>(List.of(capture, settlement, payout), PageRequest.of(0, 100), 3));
 
         LedgerService service = new LedgerService(
             journalRepo,
@@ -127,14 +130,50 @@ class LedgerServiceTest {
         assertEquals(3, ledger.entries().size(), "capture + settlement + payout entries must all be listed");
         assertEquals("JE-2", ledger.entries().get(1).entryRef());
         assertEquals("JE-3", ledger.entries().get(2).entryRef());
-        // The fix itself: the journal lookup must be asked for the batch
-        // id as well as the payment id, otherwise the settlement/payout
-        // entries are never returned. This assertion is what makes the
-        // test fail on the old payment-refs-only code (red-green verified).
-        org.mockito.ArgumentCaptor<java.util.List<String>> refsCaptor =
-            org.mockito.ArgumentCaptor.forClass(java.util.List.class);
-        verify(journalRepo).findByTenantIdAndBusinessRefInOrderByPostedAtAsc(eq(tenantId), refsCaptor.capture());
-        assertTrue(refsCaptor.getValue().contains(paymentId.toString()), "payment id must be looked up");
-        assertTrue(refsCaptor.getValue().contains(batchId.toString()), "batch id must be looked up");
+        assertEquals(3, ledger.totalEntries());
+    }
+
+    /**
+     * Phase 3 regression: the old merchantLedger summed the balance from
+     * the entries of the FIRST 1,000 payments only, so at scale the
+     * displayed payable was wrong (measured on the seeded dataset: the
+     * old code reported Rs 236,099.25 while the true aggregate over all
+     * payments is Rs 3,995,962.99). The balance must come from the SQL
+     * aggregate, not from the paged entries. This test FAILS on the old
+     * code (it sums the one returned entry: 49,000) and passes on the
+     * aggregate path.
+     */
+    @Test
+    void merchantLedgerBalanceComesFromAggregateNotFirstThousandPayments() {
+        Payment payment = new Payment();
+        payment.setId(paymentId);
+        JournalEntry capture = entry("JE-1", "PAYMENT", paymentId.toString(),
+            line(null, "1000", 50000, 0),
+            line(null, "2000", 0, 49000),
+            line(null, "3000", 0, 1000));
+
+        JournalEntryRepository journalRepo = mock(JournalEntryRepository.class);
+        PaymentRepository paymentRepo = mock(PaymentRepository.class);
+        SettlementBatchRepository batchRepo = mock(SettlementBatchRepository.class);
+        // The paged entries path returns just this one entry...
+        when(journalRepo.findMerchantEntries(eq(tenantId), eq(merchantId), any()))
+            .thenReturn(new PageImpl<>(List.of(capture), PageRequest.of(0, 100), 1));
+        // ...but the aggregate covers every payment of the merchant.
+        when(journalRepo.merchantPayableBalance(tenantId, merchantId)).thenReturn(399_596_299L);
+
+        LedgerService service = new LedgerService(
+            journalRepo,
+            mock(LedgerAccountRepository.class),
+            paymentRepo,
+            batchRepo,
+            mock(MerchantScopeService.class),
+            Clock.fixed(java.time.Instant.parse("2026-12-06T00:00:00Z"), ZoneId.of("UTC")));
+
+        MerchantLedgerResponse ledger = service.merchantLedger(merchantId);
+
+        assertEquals(399_596_299L, ledger.merchantPayableBalancePaise(),
+            "balance must be the aggregate over ALL payments, not the sum of the returned page");
+        assertEquals(1, ledger.entries().size());
+        assertEquals(1, ledger.totalEntries());
     }
 }

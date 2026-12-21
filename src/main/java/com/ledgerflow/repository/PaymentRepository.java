@@ -52,6 +52,58 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     List<Payment> findByTenantIdAndStatusIn(UUID tenantId, List<PaymentStatus> statuses);
 
+    /**
+     * Phase 3: merchant/date-scoped unmatched-internal scan. The old code
+     * loaded every captured payment in the tenant and filtered in Java;
+     * this loads only payments captured inside the statement's date window
+     * (value-date range +/- tolerance), which is the only set that can
+     * belong to this statement. Served by
+     * idx_payments_tenant_status_captured (V7). The upper bound is
+     * exclusive so a payment captured exactly at the window end is not
+     * double-counted by the next statement.
+     */
+    @Query("select p from Payment p where p.tenantId = :tenantId "
+         + "and p.status in :statuses and p.capturedAt >= :from and p.capturedAt < :to")
+    List<Payment> findUnmatchedCandidates(@Param("tenantId") UUID tenantId,
+                                          @Param("statuses") List<PaymentStatus> statuses,
+                                          @Param("from") Instant from,
+                                          @Param("to") Instant to);
+
+    /**
+     * Phase 3: bounded candidate preload for one import batch. One query
+     * per batch (<= 500 refs) instead of one query per statement row.
+     */
+    List<Payment> findByTenantIdAndMerchantReferenceInAndStatusIn(
+            UUID tenantId, java.util.Collection<String> merchantReferences,
+            List<PaymentStatus> statuses);
+
+    /**
+     * Phase 3: keyset (cursor) pagination for the high-volume payment
+     * timeline. Ordered by (createdAt, id); the cursor is the last row
+     * seen. Served by idx_payments_tenant_merchant_status_created (V7).
+     */
+    @Query("select p from Payment p where p.tenantId = :tenantId "
+         + "and (:merchantId is null or p.merchant.id = :merchantId) "
+         + "and (:status is null or p.status = :status) "
+         + "and ((p.createdAt > :createdAt) or (p.createdAt = :createdAt and p.id > :id)) "
+         + "order by p.createdAt asc, p.id asc")
+    List<Payment> findTimelineAfter(@Param("tenantId") UUID tenantId,
+                                    @Param("merchantId") UUID merchantId,
+                                    @Param("status") PaymentStatus status,
+                                    @Param("createdAt") Instant createdAt,
+                                    @Param("id") UUID id,
+                                    Pageable pageable);
+
+    /** First page of the keyset timeline (no cursor yet). */
+    @Query("select p from Payment p where p.tenantId = :tenantId "
+         + "and (:merchantId is null or p.merchant.id = :merchantId) "
+         + "and (:status is null or p.status = :status) "
+         + "order by p.createdAt asc, p.id asc")
+    List<Payment> findTimelineFirst(@Param("tenantId") UUID tenantId,
+                                    @Param("merchantId") UUID merchantId,
+                                    @Param("status") PaymentStatus status,
+                                    Pageable pageable);
+
     /** Settlement eligibility: captured (or partly refunded), not yet settled,
      *  captured at or before the cutoff. Ordered deterministically. */
     @Query("select p from Payment p where p.tenantId = :tenantId and p.merchant.id = :merchantId "

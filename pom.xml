@@ -102,6 +102,26 @@
 
     <build>
         <plugins>
+            <!--
+                Phase 4: fixture generator CLI (SYNTHETIC_DATA §2). Runs
+                com.ledgerflow.FixtureCli as a plain Java main class in a
+                non-web Spring context:
+                ./mvnw -DskipTests exec:java -Dexec.args="fixtures -seed 42 -tenants 3 -payments 10000"
+                (with two dashes before each flag in real use; XML comments
+                cannot contain a double dash, so the shape above is shown
+                with single dashes).
+                The plugin jar + deps were fetched into the local repo with
+                curl (Maven itself cannot fetch through the sandbox egress
+                proxy); see docs/FIXTURES.md for the fetch list.
+            -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <mainClass>com.ledgerflow.FixtureCli</mainClass>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>

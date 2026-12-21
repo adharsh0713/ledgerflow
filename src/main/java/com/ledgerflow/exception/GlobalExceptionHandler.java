@@ -58,6 +58,46 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Phase 3: pool exhaustion is a controlled 503 (degraded), not a 500
+     * and not an unbounded queue. Hikari's connection timeout is 5 s
+     * (application.yml); when no connection is available the failure
+     * surfaces as CannotCreateTransactionException wrapping a connection
+     * exception, or as a SQLTransientConnectionException. Only that cause
+     * chain maps to 503 — any other CannotCreateTransactionException is
+     * still a 500, so a real bug is not disguised as degradation.
+     * Documented in docs/OPERATIONS.md.
+     */
+    @ExceptionHandler({org.springframework.transaction.CannotCreateTransactionException.class,
+                       java.sql.SQLTransientConnectionException.class})
+    public ResponseEntity<Map<String, Object>> handlePoolExhaustion(RuntimeException ex, WebRequest req) {
+        if (isPoolExhaustion(ex)) {
+            return body(HttpStatus.SERVICE_UNAVAILABLE,
+                "Service temporarily unavailable: the database connection pool is exhausted; retry shortly",
+                "POOL_EXHAUSTED", req);
+        }
+        return body(HttpStatus.INTERNAL_SERVER_ERROR,
+            "An unexpected error occurred. Please try again later.", req);
+    }
+
+    private static boolean isPoolExhaustion(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            if (t instanceof java.sql.SQLTransientConnectionException
+                    || t instanceof java.sql.SQLNonTransientConnectionException
+                    || t instanceof com.zaxxer.hikari.pool.HikariPool.PoolInitializationException) {
+                return true;
+            }
+            String msg = t.getMessage();
+            if (msg != null && (msg.contains("Connection is not available")
+                    || msg.contains("Unable to acquire JDBC Connection")
+                    || msg.contains("Connection timed out")
+                    || msg.contains("Timeout after"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Invalid lifecycle transitions are a client error, not a server error.
      * {@code PaymentStatus.checkTransitionTo} and {@code PaymentService.refund}
      * throw IllegalStateException with a message starting

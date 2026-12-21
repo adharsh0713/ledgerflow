@@ -5,10 +5,10 @@ import com.ledgerflow.dto.Dtos.PageResponse;
 import com.ledgerflow.dto.Dtos.ReconciliationExceptionResponse;
 import com.ledgerflow.dto.Dtos.ReconciliationImportResponse;
 import com.ledgerflow.dto.Dtos.ResolveExceptionRequest;
+import com.ledgerflow.security.ApiRateLimiter;
 import com.ledgerflow.service.AuditService;
 import com.ledgerflow.service.ReconciliationService;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -29,12 +29,17 @@ import java.util.UUID;
 public class ReconciliationController {
 
     private final ReconciliationService reconciliationService;
+    private final ApiRateLimiter rateLimiter;
 
-    public ReconciliationController(ReconciliationService reconciliationService) {
+    public ReconciliationController(ReconciliationService reconciliationService,
+                                    ApiRateLimiter rateLimiter) {
         this.reconciliationService = reconciliationService;
+        this.rateLimiter = rateLimiter;
     }
 
-    /** Import a statement CSV. Re-importing the same file returns the original import. */
+    /** Import a statement CSV. Re-importing the same file returns the original import.
+     *  Phase 3: the upload stream is passed through, never {@code getBytes()} —
+     *  the whole file is never held in heap (audit PERFORMANCE §7). */
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/imports")
     public ResponseEntity<ReconciliationImportResponse> importStatement(
@@ -42,11 +47,12 @@ public class ReconciliationController {
         if (file.isEmpty()) {
             throw com.ledgerflow.exception.ApiException.badRequest("Uploaded file is empty");
         }
+        rateLimiter.checkUpload(AuditService.currentActor());
         String fileName = file.getOriginalFilename() == null ? "statement.csv" : file.getOriginalFilename();
         // Path-traversal guard: only the base name is ever stored.
         fileName = java.nio.file.Paths.get(fileName).getFileName().toString();
         ReconciliationImportResponse response = reconciliationService.importStatement(
-            file.getBytes(), fileName, AuditService.currentActor());
+            file.getInputStream(), fileName, AuditService.currentActor());
         return ResponseEntity.status(response.replayed() ? HttpStatus.OK : HttpStatus.CREATED).body(response);
     }
 
@@ -62,7 +68,8 @@ public class ReconciliationController {
             @RequestParam(required = false) ExceptionStatus status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return reconciliationService.listExceptions(status, PageRequest.of(page, size));
+        rateLimiter.checkList(AuditService.currentActor(), "exceptions");
+        return reconciliationService.listExceptions(status, Pagination.of(page, size));
     }
 
     /** Exception resolution is an operator write: the auditor role is read-only. */

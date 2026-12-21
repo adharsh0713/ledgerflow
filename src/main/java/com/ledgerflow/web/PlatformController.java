@@ -8,7 +8,6 @@ import com.ledgerflow.security.Permissions;
 import com.ledgerflow.service.ReportingService;
 import com.ledgerflow.service.TenantAdminService;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -65,6 +64,6 @@ public class PlatformController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         authz.requireAnyPlatformRole();
-        return reportingService.platformAudit(PageRequest.of(page, size));
+        return reportingService.platformAudit(Pagination.of(page, size));
     }
 }

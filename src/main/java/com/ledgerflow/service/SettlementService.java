@@ -242,6 +242,11 @@ public class SettlementService {
         return toResponse(batch);
     }
 
+    /** Phase 3: the items list is capped at 100 rows in the response;
+     *  itemCount is still the true total. A settlement over thousands of
+     *  payments must not serialize an unbounded list in one response. */
+    public static final int MAX_SETTLEMENT_ITEMS_RETURNED = 100;
+
     public static SettlementResponse toResponse(SettlementBatch b) {
         return new SettlementResponse(
             b.getId(), b.getBatchRef(), b.getMerchant().getId(),
@@ -249,6 +254,7 @@ public class SettlementService {
             b.getGrossAmountPaise(), b.getFeeAmountPaise(),
             b.getRefundAmountPaise(), b.getNetPayablePaise(), b.getItemCount(),
             b.getItems().stream()
+                .limit(MAX_SETTLEMENT_ITEMS_RETURNED)
                 .map(i -> new SettlementItemResponse(i.getPayment().getId(),
                     i.getPayment().getMerchantReference(),
                     i.getGrossAmountPaise(), i.getFeeAmountPaise(),

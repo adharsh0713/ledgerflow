@@ -2,14 +2,16 @@ package com.ledgerflow.web;
 
 import com.ledgerflow.domain.PaymentStatus;
 import com.ledgerflow.dto.Dtos.CreatePaymentRequest;
+import com.ledgerflow.dto.Dtos.CursorPageResponse;
 import com.ledgerflow.dto.Dtos.PageResponse;
 import com.ledgerflow.dto.Dtos.PaymentActionRequest;
 import com.ledgerflow.dto.Dtos.PaymentResponse;
+import com.ledgerflow.security.ApiRateLimiter;
+import com.ledgerflow.service.AuditService;
 import com.ledgerflow.service.CommandResult;
 import com.ledgerflow.service.PaymentService;
 import com.ledgerflow.service.RetryHelper;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,9 +39,11 @@ import java.util.function.Supplier;
 public class PaymentController {
 
     private final PaymentService paymentService;
+    private final ApiRateLimiter rateLimiter;
 
-    public PaymentController(PaymentService paymentService) {
+    public PaymentController(PaymentService paymentService, ApiRateLimiter rateLimiter) {
         this.paymentService = paymentService;
+        this.rateLimiter = rateLimiter;
     }
 
     private static <T> CommandResult<T> run(Supplier<CommandResult<T>> work, String idempotencyKey) {
@@ -58,6 +62,7 @@ public class PaymentController {
     public ResponseEntity<PaymentResponse> create(
             @Valid @RequestBody CreatePaymentRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        rateLimiter.checkWrite(AuditService.currentActor());
         return respond(run(() -> paymentService.createPayment(req, idempotencyKey), idempotencyKey));
     }
 
@@ -74,7 +79,25 @@ public class PaymentController {
             @RequestParam(required = false) PaymentStatus status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return paymentService.listPayments(merchantId, status, PageRequest.of(page, size));
+        rateLimiter.checkList(AuditService.currentActor(), "payments");
+        return paymentService.listPayments(merchantId, status, Pagination.of(page, size));
+    }
+
+    /**
+     * Phase 3: keyset (cursor) timeline. Same rows as the offset list, but
+     * stable under concurrent inserts: pass the previous page's
+     * {@code nextCursor} to continue. Merchant-scoped callers must pass
+     * {@code merchantId}.
+     */
+    @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
+    @GetMapping("/timeline")
+    public CursorPageResponse<PaymentResponse> timeline(
+            @RequestParam(required = false) UUID merchantId,
+            @RequestParam(required = false) PaymentStatus status,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        rateLimiter.checkList(AuditService.currentActor(), "payments-timeline");
+        return paymentService.listPaymentsTimeline(merchantId, status, cursor, size);
     }
 
     @PreAuthorize("hasRole('OPERATOR')")

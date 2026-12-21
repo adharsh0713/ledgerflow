@@ -4,10 +4,11 @@ import com.ledgerflow.dto.Dtos.CreateMerchantRequest;
 import com.ledgerflow.dto.Dtos.MerchantLedgerResponse;
 import com.ledgerflow.dto.Dtos.MerchantResponse;
 import com.ledgerflow.dto.Dtos.PageResponse;
+import com.ledgerflow.security.ApiRateLimiter;
+import com.ledgerflow.service.AuditService;
 import com.ledgerflow.service.LedgerService;
 import com.ledgerflow.service.MerchantService;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -28,10 +29,13 @@ public class MerchantController {
 
     private final MerchantService merchantService;
     private final LedgerService ledgerService;
+    private final ApiRateLimiter rateLimiter;
 
-    public MerchantController(MerchantService merchantService, LedgerService ledgerService) {
+    public MerchantController(MerchantService merchantService, LedgerService ledgerService,
+                              ApiRateLimiter rateLimiter) {
         this.merchantService = merchantService;
         this.ledgerService = ledgerService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PreAuthorize("hasRole('OPERATOR')")
@@ -54,7 +58,8 @@ public class MerchantController {
     public PageResponse<MerchantResponse> list(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return merchantService.list(PageRequest.of(page, size));
+        rateLimiter.checkList(AuditService.currentActor(), "merchants");
+        return merchantService.list(Pagination.of(page, size));
     }
 
     @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
@@ -63,11 +68,14 @@ public class MerchantController {
         return merchantService.get(id);
     }
 
-    /** Merchant ledger: payable balance + every journal entry for this merchant's payments. */
+    /** Merchant ledger: aggregate payable balance + one page of entries. */
     @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
     @GetMapping("/{id}/ledger")
-    public MerchantLedgerResponse ledger(@PathVariable UUID id) {
+    public MerchantLedgerResponse ledger(@PathVariable UUID id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "100") int size) {
+        rateLimiter.checkList(AuditService.currentActor(), "ledger");
         merchantService.getOrThrow(id);
-        return ledgerService.merchantLedger(id);
+        return ledgerService.merchantLedger(id, page, size);
     }
 }

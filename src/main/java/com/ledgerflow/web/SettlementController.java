@@ -5,6 +5,8 @@ import com.ledgerflow.dto.Dtos.PayoutAttemptResponse;
 import com.ledgerflow.dto.Dtos.PayoutRequest;
 import com.ledgerflow.dto.Dtos.SettlementPreviewResponse;
 import com.ledgerflow.dto.Dtos.SettlementResponse;
+import com.ledgerflow.security.ApiRateLimiter;
+import com.ledgerflow.service.AuditService;
 import com.ledgerflow.service.CommandResult;
 import com.ledgerflow.service.PayoutService;
 import com.ledgerflow.service.RetryHelper;
@@ -36,10 +38,13 @@ public class SettlementController {
 
     private final SettlementService settlementService;
     private final PayoutService payoutService;
+    private final ApiRateLimiter rateLimiter;
 
-    public SettlementController(SettlementService settlementService, PayoutService payoutService) {
+    public SettlementController(SettlementService settlementService, PayoutService payoutService,
+                                ApiRateLimiter rateLimiter) {
         this.settlementService = settlementService;
         this.payoutService = payoutService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PreAuthorize("hasRole('OPERATOR')")
@@ -91,6 +96,7 @@ public class SettlementController {
     @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
     @GetMapping("/{id}/payouts")
     public List<PayoutAttemptResponse> listPayouts(@PathVariable UUID id) {
+        rateLimiter.checkList(AuditService.currentActor(), "payouts");
         return payoutService.listPayoutAttempts(id);
     }
 

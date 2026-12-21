@@ -1,0 +1,127 @@
+Timing is on.
+SET
+Time: 0.282 ms
+=== Q5b aggregate via EXISTS (payment refs + batch refs) ===
+                                                                                                                QUERY PLAN                                                                                                                
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=1938.80..1938.81 rows=1 width=32) (actual time=66.126..66.130 rows=1 loops=1)
+   Buffers: shared hit=52800
+   ->  Nested Loop  (cost=54.07..1938.79 rows=1 width=16) (actual time=1.932..65.178 rows=8551 loops=1)
+         Buffers: shared hit=52800
+         ->  Nested Loop  (cost=53.78..1614.50 rows=14 width=32) (actual time=1.827..7.413 rows=8551 loops=1)
+               Buffers: shared hit=494
+               ->  Seq Scan on ledger_accounts a  (cost=0.00..1.09 rows=1 width=16) (actual time=0.013..0.020 rows=1 loops=1)
+                     Filter: (((code)::text = '2000'::text) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                     Rows Removed by Filter: 11
+                     Buffers: shared hit=1
+               ->  Bitmap Heap Scan on journal_entry_lines l  (cost=53.78..1613.27 rows=14 width=48) (actual time=1.810..6.272 rows=8551 loops=1)
+                     Recheck Cond: (ledger_account_id = a.id)
+                     Filter: ((tenant_id)::text = current_setting('app.tenant_id'::text, true))
+                     Heap Blocks: exact=471
+                     Buffers: shared hit=493
+                     ->  Bitmap Index Scan on idx_journal_lines_account  (cost=0.00..53.77 rows=2865 width=0) (actual time=0.935..0.935 rows=25652 loops=1)
+                           Index Cond: (ledger_account_id = a.id)
+                           Buffers: shared hit=22
+         ->  Memoize  (cost=0.30..23.15 rows=1 width=16) (actual time=0.006..0.006 rows=1 loops=8551)
+               Cache Key: l.journal_entry_id
+               Cache Mode: logical
+               Hits: 0  Misses: 8551  Evictions: 0  Overflows: 0  Memory Usage: 1069kB
+               Buffers: shared hit=52306
+               ->  Index Scan using journal_entries_pkey on journal_entries e  (cost=0.29..23.14 rows=1 width=16) (actual time=0.005..0.005 rows=1 loops=8551)
+                     Index Cond: (id = l.journal_entry_id)
+                     Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)) AND ((SubPlan 1) OR (hashed SubPlan 4)))
+                     Buffers: shared hit=52306
+                     SubPlan 1
+                       ->  Index Scan using payments_pkey on payments p  (cost=0.29..8.32 rows=1 width=0) (actual time=0.002..0.002 rows=1 loops=8551)
+                             Index Cond: (id = (e.business_ref)::uuid)
+                             Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (merchant_id = '11111111-1111-1111-1111-111111111111'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                             Buffers: shared hit=26151
+                     SubPlan 4
+                       ->  Index Scan using idx_settlements_tenant_merchant on settlement_batches b  (cost=0.14..8.17 rows=1 width=16) (actual time=0.025..0.025 rows=1 loops=1)
+                             Index Cond: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (merchant_id = '11111111-1111-1111-1111-111111111111'::uuid))
+                             Filter: ((tenant_id)::text = current_setting('app.tenant_id'::text, true))
+                             Buffers: shared hit=2
+ Planning:
+   Buffers: shared hit=742
+ Planning Time: 3.476 ms
+ Execution Time: 66.788 ms
+(41 rows)
+
+Time: 72.911 ms
+=== Q5c aggregate via UNION ALL of two joins ===
+                                                                                       QUERY PLAN                                                                                        
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=2809.60..2809.61 rows=1 width=32) (actual time=117.689..117.696 rows=1 loops=1)
+   Buffers: shared hit=96168
+   ->  Append  (cost=1870.35..2809.59 rows=2 width=32) (actual time=107.680..117.681 rows=2 loops=1)
+         Buffers: shared hit=96168
+         ->  Aggregate  (cost=1870.35..1870.36 rows=1 width=32) (actual time=107.678..107.683 rows=1 loops=1)
+               Buffers: shared hit=95463
+               ->  Nested Loop  (cost=909.88..1870.34 rows=1 width=16) (actual time=13.381..106.756 rows=8550 loops=1)
+                     Buffers: shared hit=95463
+                     ->  Nested Loop  (cost=909.75..1869.98 rows=1 width=32) (actual time=13.360..70.830 rows=25650 loops=1)
+                           Buffers: shared hit=44163
+                           ->  Hash Join  (cost=909.46..1854.25 rows=1 width=16) (actual time=13.321..28.165 rows=8550 loops=1)
+                                 Hash Cond: (p.id = (e.business_ref)::uuid)
+                                 Buffers: shared hit=1413
+                                 ->  Seq Scan on payments p  (cost=0.00..944.00 rows=45 width=16) (actual time=0.443..6.848 rows=9000 loops=1)
+                                       Filter: ((merchant_id = '11111111-1111-1111-1111-111111111111'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                                       Rows Removed by Filter: 1000
+                                       Buffers: shared hit=719
+                                 ->  Hash  (cost=908.92..908.92 rows=43 width=53) (actual time=12.850..12.851 rows=8552 loops=1)
+                                       Buckets: 16384 (originally 1024)  Batches: 1 (originally 1)  Memory Usage: 838kB
+                                       Buffers: shared hit=694
+                                       ->  Seq Scan on journal_entries e  (cost=0.00..908.92 rows=43 width=53) (actual time=0.836..5.974 rows=8552 loops=1)
+                                             Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                                             Rows Removed by Filter: 1000
+                                             Buffers: shared hit=694
+                           ->  Index Scan using idx_journal_lines_entry on journal_entry_lines l  (cost=0.29..15.72 rows=1 width=48) (actual time=0.003..0.004 rows=3 loops=8550)
+                                 Index Cond: (journal_entry_id = e.id)
+                                 Filter: ((tenant_id)::text = current_setting('app.tenant_id'::text, true))
+                                 Buffers: shared hit=42750
+                     ->  Index Scan using ledger_accounts_pkey on ledger_accounts a  (cost=0.13..0.24 rows=1 width=16) (actual time=0.001..0.001 rows=0 loops=25650)
+                           Index Cond: (id = l.ledger_account_id)
+                           Filter: (((code)::text = '2000'::text) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                           Rows Removed by Filter: 1
+                           Buffers: shared hit=51300
+         ->  Aggregate  (cost=939.21..939.22 rows=1 width=32) (actual time=9.993..9.994 rows=1 loops=1)
+               Buffers: shared hit=705
+               ->  Nested Loop  (cost=0.29..939.20 rows=1 width=16) (actual time=9.967..9.988 rows=1 loops=1)
+                     Join Filter: (l_1.ledger_account_id = a_1.id)
+                     Rows Removed by Join Filter: 3
+                     Buffers: shared hit=705
+                     ->  Nested Loop  (cost=0.29..938.10 rows=1 width=32) (actual time=9.958..9.968 rows=4 loops=1)
+                           Buffers: shared hit=701
+                           ->  Nested Loop  (cost=0.00..922.37 rows=1 width=16) (actual time=9.918..9.921 rows=2 loops=1)
+                                 Join Filter: (b.id = (e_1.business_ref)::uuid)
+                                 Rows Removed by Join Filter: 8550
+                                 Buffers: shared hit=695
+                                 ->  Seq Scan on settlement_batches b  (cost=0.00..12.70 rows=1 width=16) (actual time=0.014..0.014 rows=1 loops=1)
+                                       Filter: ((merchant_id = '11111111-1111-1111-1111-111111111111'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                                       Buffers: shared hit=1
+                                 ->  Seq Scan on journal_entries e_1  (cost=0.00..908.92 rows=43 width=53) (actual time=0.293..4.650 rows=8552 loops=1)
+                                       Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                                       Rows Removed by Filter: 1000
+                                       Buffers: shared hit=694
+                           ->  Index Scan using idx_journal_lines_entry on journal_entry_lines l_1  (cost=0.29..15.72 rows=1 width=48) (actual time=0.019..0.020 rows=2 loops=2)
+                                 Index Cond: (journal_entry_id = e_1.id)
+                                 Filter: ((tenant_id)::text = current_setting('app.tenant_id'::text, true))
+                                 Buffers: shared hit=6
+                     ->  Seq Scan on ledger_accounts a_1  (cost=0.00..1.09 rows=1 width=16) (actual time=0.003..0.004 rows=1 loops=4)
+                           Filter: (((code)::text = '2000'::text) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                           Rows Removed by Filter: 8
+                           Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=77
+ Planning Time: 1.418 ms
+ Execution Time: 117.792 ms
+(64 rows)
+
+Time: 120.266 ms
+=== expected balance check: Java-computed balance from Q4 rows ===
+    sum    
+-----------
+ 399596299
+(1 row)
+
+Time: 117.553 ms

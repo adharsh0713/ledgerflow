@@ -1,0 +1,205 @@
+Time: 0.236 ms
+=== Q1 payment list, merchant+status (PaymentRepository.findByTenantIdAndMerchantIdAndStatus, page 0 size 20) ===
+                                                                                                                             QUERY PLAN                                                                                                                             
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=531.64..531.69 rows=20 width=168) (actual time=5.563..5.568 rows=20 loops=1)
+   Buffers: shared hit=252
+   ->  Sort  (cost=531.64..531.72 rows=31 width=168) (actual time=5.561..5.563 rows=20 loops=1)
+         Sort Key: created_at
+         Sort Method: top-N heapsort  Memory: 30kB
+         Buffers: shared hit=252
+         ->  Seq Scan on payments  (cost=0.00..530.88 rows=31 width=168) (actual time=0.019..4.763 rows=6550 loops=1)
+               Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (merchant_id = '11111111-1111-1111-1111-111111111111'::uuid) AND ((status)::text = 'CAPTURED'::text) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+               Rows Removed by Filter: 3700
+               Buffers: shared hit=249
+ Planning:
+   Buffers: shared hit=315 dirtied=2
+ Planning Time: 1.088 ms
+ Execution Time: 5.619 ms
+(14 rows)
+
+Time: 8.449 ms
+=== Q2 payment list, tenant only (findByTenantId, page 0 size 20) ===
+                                                                        QUERY PLAN                                                                         
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=480.85..480.90 rows=20 width=168) (actual time=5.571..5.576 rows=20 loops=1)
+   Buffers: shared hit=249
+   ->  Sort  (cost=480.85..480.96 rows=46 width=168) (actual time=5.570..5.573 rows=20 loops=1)
+         Sort Key: created_at
+         Sort Method: top-N heapsort  Memory: 30kB
+         Buffers: shared hit=249
+         ->  Seq Scan on payments  (cost=0.00..479.62 rows=46 width=168) (actual time=0.006..4.712 rows=9250 loops=1)
+               Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+               Rows Removed by Filter: 1000
+               Buffers: shared hit=249
+ Planning Time: 0.128 ms
+ Execution Time: 5.596 ms
+(12 rows)
+
+Time: 6.098 ms
+=== Q3 findByStatus (findByTenantIdAndStatus, CAPTURED, page 0 size 20) ===
+                                                                                            QUERY PLAN                                                                                             
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=506.11..506.16 rows=20 width=168) (actual time=4.592..4.596 rows=20 loops=1)
+   Buffers: shared hit=249
+   ->  Sort  (cost=506.11..506.20 rows=34 width=168) (actual time=4.591..4.592 rows=20 loops=1)
+         Sort Key: created_at
+         Sort Method: top-N heapsort  Memory: 30kB
+         Buffers: shared hit=249
+         ->  Seq Scan on payments  (cost=0.00..505.25 rows=34 width=168) (actual time=0.006..3.906 rows=6550 loops=1)
+               Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((status)::text = 'CAPTURED'::text) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+               Rows Removed by Filter: 3700
+               Buffers: shared hit=249
+ Planning Time: 0.158 ms
+ Execution Time: 4.632 ms
+(12 rows)
+
+Time: 5.126 ms
+=== Q4 merchant ledger, current path: entries by business_ref IN (1000 payment ids + batch ids) ===
+                                                                                                                     QUERY PLAN                                                                                                                     
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=831.55..831.55 rows=1 width=284) (actual time=20.142..20.539 rows=2850 loops=1)
+   Sort Key: e.posted_at
+   Sort Method: quicksort  Memory: 980kB
+   Buffers: shared hit=7949
+   ->  Nested Loop  (cost=507.79..831.54 rows=1 width=284) (actual time=8.242..17.804 rows=2850 loops=1)
+         Buffers: shared hit=7949
+         ->  Nested Loop  (cost=507.51..817.29 rows=1 width=171) (actual time=8.212..12.662 rows=950 loops=1)
+               Buffers: shared hit=3199
+               ->  HashAggregate  (cost=507.22..507.64 rows=42 width=32) (actual time=8.172..8.419 rows=1000 loops=1)
+                     Group Key: ((payments.id)::text)
+                     Batches: 1  Memory Usage: 217kB
+                     Buffers: shared hit=249
+                     ->  Limit  (cost=506.59..506.70 rows=42 width=40) (actual time=7.518..7.692 rows=1000 loops=1)
+                           Buffers: shared hit=249
+                           ->  Sort  (cost=506.59..506.70 rows=42 width=40) (actual time=7.517..7.580 rows=1000 loops=1)
+                                 Sort Key: payments.created_at
+                                 Sort Method: top-N heapsort  Memory: 121kB
+                                 Buffers: shared hit=249
+                                 ->  Seq Scan on payments  (cost=0.00..505.46 rows=42 width=40) (actual time=0.010..6.058 rows=9250 loops=1)
+                                       Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (merchant_id = '11111111-1111-1111-1111-111111111111'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                                       Rows Removed by Filter: 1000
+                                       Buffers: shared hit=249
+               ->  Index Scan using idx_journal_business_ref on journal_entries e  (cost=0.29..7.36 rows=1 width=171) (actual time=0.004..0.004 rows=1 loops=1000)
+                     Index Cond: ((business_ref)::text = ((payments.id)::text))
+                     Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                     Buffers: shared hit=2950
+         ->  Index Scan using idx_journal_lines_entry on journal_entry_lines l  (cost=0.29..14.23 rows=1 width=113) (actual time=0.003..0.005 rows=3 loops=950)
+               Index Cond: (journal_entry_id = e.id)
+               Filter: ((tenant_id)::text = current_setting('app.tenant_id'::text, true))
+               Buffers: shared hit=4750
+ Planning:
+   Buffers: shared hit=447
+ Planning Time: 1.589 ms
+ Execution Time: 20.882 ms
+(34 rows)
+
+Time: 23.431 ms
+=== Q5 merchant payable aggregate balance (NEW Phase 3 path: SQL sum, no line loading) ===
+                                                                                                                QUERY PLAN                                                                                                                
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=1527.14..1527.15 rows=1 width=32) (actual time=90.675..90.678 rows=1 loops=1)
+   Buffers: shared hit=96825 dirtied=19
+   ->  Nested Loop  (cost=514.16..1527.13 rows=1 width=16) (actual time=9.095..89.777 rows=8801 loops=1)
+         Buffers: shared hit=96825 dirtied=19
+         ->  Nested Loop  (cost=514.03..1526.78 rows=1 width=32) (actual time=9.080..55.475 rows=26404 loops=1)
+               Buffers: shared hit=44017 dirtied=19
+               ->  Seq Scan on journal_entries e  (cost=513.75..1038.32 rows=33 width=16) (actual time=9.067..17.823 rows=8802 loops=1)
+                     Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)) AND ((hashed SubPlan 1) OR (hashed SubPlan 2)))
+                     Rows Removed by Filter: 1000
+                     Buffers: shared hit=502
+                     SubPlan 1
+                       ->  Seq Scan on payments  (cost=0.00..505.46 rows=42 width=32) (actual time=0.006..5.983 rows=9250 loops=1)
+                             Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (merchant_id = '11111111-1111-1111-1111-111111111111'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+                             Rows Removed by Filter: 1000
+                             Buffers: shared hit=249
+                     SubPlan 2
+                       ->  Index Scan using idx_settlements_tenant_merchant on settlement_batches  (cost=0.14..8.18 rows=1 width=32) (actual time=0.034..0.034 rows=1 loops=1)
+                             Index Cond: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (merchant_id = '11111111-1111-1111-1111-111111111111'::uuid))
+                             Filter: ((tenant_id)::text = current_setting('app.tenant_id'::text, true))
+                             Buffers: shared hit=2
+               ->  Index Scan using idx_journal_lines_entry on journal_entry_lines l  (cost=0.29..14.79 rows=1 width=48) (actual time=0.002..0.004 rows=3 loops=8802)
+                     Index Cond: (journal_entry_id = e.id)
+                     Filter: ((tenant_id)::text = current_setting('app.tenant_id'::text, true))
+                     Buffers: shared hit=43515 dirtied=19
+         ->  Index Scan using ledger_accounts_pkey on ledger_accounts a  (cost=0.13..0.24 rows=1 width=16) (actual time=0.001..0.001 rows=0 loops=26404)
+               Index Cond: (id = l.ledger_account_id)
+               Filter: (((code)::text = '2000'::text) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+               Rows Removed by Filter: 1
+               Buffers: shared hit=52808
+ Planning:
+   Buffers: shared hit=201
+ Planning Time: 1.164 ms
+ Execution Time: 90.851 ms
+(33 rows)
+
+Time: 93.276 ms
+=== Q6 unmatched-internal scan, current path (findByTenantIdAndStatusIn CAPTURED/PARTIALLY_REFUNDED, whole tenant) ===
+                                                                                                     QUERY PLAN                                                                                                     
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Seq Scan on payments  (cost=0.00..505.25 rows=38 width=168) (actual time=0.010..4.708 rows=7450 loops=1)
+   Filter: (((status)::text = ANY ('{CAPTURED,PARTIALLY_REFUNDED}'::text[])) AND (tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+   Rows Removed by Filter: 2800
+   Buffers: shared hit=249
+ Planning Time: 0.211 ms
+ Execution Time: 5.159 ms
+(6 rows)
+
+Time: 5.909 ms
+=== Q7 unmatched-internal scan, Phase 3 path (merchant/date-scoped) ===
+                                                                                                                                            QUERY PLAN                                                                                                                                             
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Seq Scan on payments  (cost=0.00..556.50 rows=1 width=168) (actual time=0.007..5.008 rows=7200 loops=1)
+   Filter: (((status)::text = ANY ('{CAPTURED,PARTIALLY_REFUNDED}'::text[])) AND (tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)) AND (captured_at >= '2026-12-01'::date) AND (captured_at < '2026-12-06'::date))
+   Rows Removed by Filter: 3050
+   Buffers: shared hit=249
+ Planning Time: 0.129 ms
+ Execution Time: 5.458 ms
+(6 rows)
+
+Time: 5.962 ms
+=== Q8 per-row candidate lookup (findByTenantIdAndMerchantReferenceAndStatusIn) ===
+                                                                                                         QUERY PLAN                                                                                                          
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using idx_payments_reference on payments  (cost=0.29..8.32 rows=1 width=168) (actual time=0.016..0.017 rows=1 loops=1)
+   Index Cond: ((merchant_reference)::text = 'BENCH-PAY-0001234'::text)
+   Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((status)::text = ANY ('{CAPTURED,PARTIALLY_REFUNDED,REFUNDED}'::text[])) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+   Buffers: shared hit=3
+ Planning Time: 0.123 ms
+ Execution Time: 0.028 ms
+(6 rows)
+
+Time: 0.350 ms
+=== Q9 statement-line matching keys (statement_lines by tenant+payment_ref) ===
+                                                                        QUERY PLAN                                                                         
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using idx_statement_lines_tenant_payment_ref on statement_lines  (cost=0.41..10.22 rows=1 width=191) (actual time=0.034..0.050 rows=3 loops=1)
+   Index Cond: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((payment_ref)::text = 'BENCH-PAY-0001234'::text))
+   Filter: ((tenant_id)::text = current_setting('app.tenant_id'::text, true))
+   Buffers: shared hit=6
+ Planning:
+   Buffers: shared hit=130 dirtied=1
+ Planning Time: 1.415 ms
+ Execution Time: 0.061 ms
+(8 rows)
+
+Time: 1.808 ms
+=== Q10 exceptions by tenant+status (findByTenantIdAndStatus) ===
+                                                                                          QUERY PLAN                                                                                           
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=150.29..150.33 rows=15 width=1233) (actual time=2.128..2.133 rows=20 loops=1)
+   Buffers: shared hit=75
+   ->  Sort  (cost=150.29..150.33 rows=15 width=1233) (actual time=2.127..2.129 rows=20 loops=1)
+         Sort Key: created_at
+         Sort Method: top-N heapsort  Memory: 30kB
+         Buffers: shared hit=75
+         ->  Seq Scan on reconciliation_exceptions  (cost=0.00..150.00 rows=15 width=1233) (actual time=0.012..1.834 rows=3000 loops=1)
+               Filter: ((tenant_id = '00000000-0000-0000-0000-000000000001'::uuid) AND ((status)::text = 'OPEN'::text) AND ((tenant_id)::text = current_setting('app.tenant_id'::text, true)))
+               Buffers: shared hit=75
+ Planning:
+   Buffers: shared hit=109 dirtied=2
+ Planning Time: 0.409 ms
+ Execution Time: 2.149 ms
+(13 rows)
+
+Time: 2.917 ms

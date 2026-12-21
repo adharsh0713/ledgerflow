@@ -71,10 +71,29 @@
   dominate the measured latencies, but it is write amplification on
   the read path; throttling it (e.g. update at most once a minute)
   is a future optimisation.
-- **No benchmarks run yet** — see BENCHMARKS.md for the plan.
+- **Benchmarks are development-environment numbers** — see
+  BENCHMARKS.md for the measured results, methods and limits.
+- **Fixture generator not yet run against a real database (Phase 4,
+  open).** The CLI, planner, oracle, manifest writer and reset are
+  implemented and unit-tested (132 unit tests green), and the
+  Testcontainers test is authored — but no generator run has happened:
+  Java TCP connections to the local database were blocked in the
+  development environment, so the CLI fails at Flyway's first
+  connection there. No manifest
+  from a real run exists, the demo/load profiles have not executed,
+  and the walkthrough has no transcript or screenshots. See
+  `docs/FIXTURES.md` §Status and `docs/WALKTHROUGH.md`. First run must
+  happen on a permitted host (or CI, Phase 6). `load-100k` is likewise
+  authored-not-run; measure the per-payment service-call path before
+  assuming it is fast enough.
 - **Security authorisation tests** (MockMvc + `@WithMockUser`) are not
   yet written; roles are enforced by `@PreAuthorize` and covered
   manually in the demo.
+- **Fixture integration tests are authored, not executed.** The Phase 4
+  tests in `FixtureIntegrationTest.java` (smoke golden data +
+  idempotency + reset; security-profile isolation) need Docker;
+  compile-checked only (`mvn test-compile -o` green). Same standing
+  limitation as the Phase 1–3 integration tests.
 - **Reliability integration tests are authored, not executed.** The
   Phase 2 tests in `ReliabilityIntegrationTest.java` need Docker, which
   the sandbox does not have; they were compile-checked only. Run them

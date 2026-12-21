@@ -1,0 +1,5 @@
+statement_ref,payment_ref,amount_paise,currency,value_date
+=2+5,PAY-EDGE-901,1000,INR,2026-12-07
++2+5,PAY-EDGE-902,1000,INR,2026-12-07
+-2+5,PAY-EDGE-903,1000,INR,2026-12-07
+@SUM(A1),PAY-EDGE-904,1000,INR,2026-12-07

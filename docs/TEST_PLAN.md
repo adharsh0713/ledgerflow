@@ -16,22 +16,28 @@
 | `PaginationTest` (Phase 3) | size clamped to 100, negative page → 0, size < 1 → default |
 | `ApiRateLimiterTest` (Phase 3) | limit enforced, separate keys independent, window expiry, 429 with code `RATE_LIMITED` |
 | `GlobalExceptionHandlerTest` (Phase 3: +2 tests) | pool-exhaustion cause chain → 503 `POOL_EXHAUSTED`; non-pool `CannotCreateTransactionException` stays 500 (red-green: the first handler version mapped every transaction failure to 503 and this test failed on it) |
+| `FixtureOracleTest` (Phase 4) | independent oracle: hand-computed demo totals (gross 85000 / fee 1700 / net 83300), 2% half-up fee edges, per-call split-refund reversal (two 25-paise refunds reverse 2, fee-on-total(50) is 1), full refund leaves 0 payable, Northwind settlement net 88200, uncaptured payments contribute 0 |
+| `FixturePlanTest` (Phase 4) | same seed → identical load plan, different seed → different plan, load counts, smoke = the three-payment golden set, demo names `demo-acme`/`ACME-RETAIL`/`PAY-DEMO-001` with hand-verified tenant totals, security profile shares names/refs across two tenants |
+| `FixtureCliArgsTest` (Phase 4) | the doc's exact command shape parses (`fixtures --seed 42 --tenants 3 --payments 10000`), `--profile load-10k`, `fixtures reset --namespace demo`, unknown command/profile rejected, default namespace = profile name |
+| `FixtureResetGuardTest` (Phase 4) | reset allowed on `local`/`test`, refused with no profile, refused on `prod`, refused for a Neon URL even on `local` |
+| `FixtureEdgeCasesTest` (Phase 4) | edge CSVs on disk vs the oracle: exact-match 1 matched / 4 UNMATCHED_INTERNAL, amount-mismatch 1 + 4 spillover, ambiguous 1 + 3 spillover, date-mismatch 1 with no spillover, formula-injection rows inert (0 matched / 9 exceptions), duplicate-ref and malformed files rejected whole |
+| `FixtureServiceTest` (Phase 4) | orchestration against mocked services: smoke run drives create/authorize/capture/settlement/import and writes a manifest with the golden totals; a settlement net 1 paise off the oracle fails the run instead of writing a manifest; replay skips already-existing payments and never re-creates them |
 
-## Coverage (JaCoCo, Phase 3)
+## Coverage (JaCoCo, Phase 4)
 
 JaCoCo 0.8.11 (`prepare-agent` + `report` on the test phase).
-Measured 2026-12-06 after the full unit run (99 tests):
+Measured 2026-12-06 after the full unit run (132 tests):
 
 | Counter | Covered | Missed | Coverage |
 | --- | --- | --- | --- |
-| Lines | 642 | 2,172 | **22.8%** |
-| Instructions | 3,709 | 11,982 | 23.6% |
-| Branches | 219 | 878 | 20.0% |
-| Methods | 147 | 412 | 26.3% |
-| Classes | 50 | 75 | 40.0% |
+| Lines | 1,076 | 2,256 | 32.3% |
+| Instructions | 6,571 | 12,198 | 35.0% |
+| Branches | 372 | 939 | 28.4% |
+| Methods | 218 | 410 | 34.7% |
+| Classes | 81 | 67 | 54.7% |
 
-The figure is low because the unit suite covers pure logic (domain,
-matcher, validation, limiter, pagination) while the service and
+The figure is still low because the unit suite covers pure logic (domain,
+matcher, validation, limiter, pagination, fixtures) while the service and
 controller code is exercised mainly by the Testcontainers integration
 tests, which cannot run in the sandbox (no Docker). Do not quote a
 higher number: this is the measured one. Raising it requires running
@@ -104,6 +110,21 @@ also authored-not-executed) covers cross-tenant reads, composite-FK
 rejection, pooled-connection reuse, merchant scope, login/logout/revoke,
 reset single-use/expiry, audit immutability and role-change audit.
 
+## Fixture integration tests (Phase 4, real PostgreSQL via Testcontainers, needs Docker)
+`mvn test -Dtest=FixtureIntegrationTest`
+
+**Authored in Phase 4, NOT executed: there is no Docker in the
+sandbox, so these tests were compile-checked only
+(`mvn test-compile -o` green). Never treat them as passing until they
+have actually run on a Docker-enabled host or CI. The same
+orchestration is covered at unit level (mocked services) by
+`FixtureServiceTest`.**
+
+| Test | What it proves |
+| --- | --- |
+| `smokeProfileGeneratesGoldenDataAndIsIdempotent` | Smoke run through the real services: 3 payments, gross 85000 / fee 1700 / net 83300, settlement net 83300 / 3 items, clean statement 3 matched / 0 exceptions, ledger balanced; a second run replays (`replayed: true`) with the same totals; `fixtures reset` removes the tenant |
+| `securityProfileKeepsSimilarTenantsIsolated` | Two tenants share merchant name/email and payment ref `PAY-SEC-001`; reading tenant B's payment from tenant A is a 404 with no disclosure (DEMO-016) |
+
 ### Not yet written — do not claim these exist
 | Scenario | Status |
 | --- | --- |
@@ -119,5 +140,11 @@ controllers; add MockMvc tests with `@WithMockUser` roles as a next step
 (see LIMITATIONS.md).
 
 ## What is NOT tested here
-- Performance (see BENCHMARKS.md for the plan).
+- Performance beyond the measured workloads in BENCHMARKS.md.
 - The demo script end-to-end against a live server (manual, via demo.sh).
+- The fixture walkthrough end-to-end (`demo/fixture-walkthrough.sh`):
+  not executed yet — see `docs/WALKTHROUGH.md` and `docs/FIXTURES.md`
+  §Status. The generator has not run against a real database in this
+  development environment (Java TCP to the local database is
+  blocked there); the first
+  real run is open work, not a passing test.

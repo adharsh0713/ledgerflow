@@ -89,3 +89,8 @@ mvn test -Dtest=LedgerFlowIntegrationTest
 
 Design notes live in `docs/` — start with `docs/ARCHITECTURE.md`,
 `docs/LEDGER_DESIGN.md` and `docs/TRANSACTION_LIFECYCLE.md`.
+Measured performance evidence is in `docs/BENCHMARKS.md`; synthetic
+fixture generation (seeded, with an independent oracle) is documented
+in `docs/FIXTURES.md`, with hand-curated edge-case statement CSVs in
+`data/fixtures/reconciliation-edge-cases/` and a walkthrough script
+at `demo/fixture-walkthrough.sh` (see `docs/WALKTHROUGH.md`).

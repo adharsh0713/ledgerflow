@@ -1,0 +1,2 @@
+statement_ref,payment_ref,amount_paise,currency,value_date
+STMT-EDGE-003,PAY-EDGE-001,10000,INR,2026-12-07

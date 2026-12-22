@@ -1,0 +1,106 @@
+# LedgerFlow CI
+#
+# Runs on every push and pull request. Three independent jobs:
+#   test        — full Maven suite: 164 unit tests plus the
+#                 Testcontainers integration tests across 6
+#                 *IntegrationTest classes. GitHub-hosted ubuntu
+#                 runners provide Docker, so the integration tests
+#                 execute here against real PostgreSQL (no Docker
+#                 in the development environment). A test failure
+#                 fails the workflow; integration tests are never
+#                 silently skipped.
+#   docker      — builds the deployment image only. Nothing is pushed.
+#   secret-scan — gitleaks (pinned + checksum-verified) over the
+#                 worktree AND full git history via
+#                 scripts/secret-scan.sh --history.
+#
+# Actions are pinned to commit SHAs (tag in the trailing comment).
+# Bump deliberately. This workflow never deploys. Deployment is the
+# manual-only .github/workflows/deploy.yml — see docs/CI_CD.md.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Cancel superseded PR runs; never cancel a push run mid-flight.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Unit + integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run full test suite (unit + Testcontainers integration)
+        run: mvn -B test
+
+      - name: Upload surefire reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+          if-no-files-found: error
+
+      - name: Upload JaCoCo report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: jacoco-report
+          path: target/site/jacoco/
+          if-no-files-found: warn
+
+  docker:
+    name: Docker image build (no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Build image
+        run: |
+          docker build -t ledgerflow:ci .
+          docker image inspect ledgerflow:ci --format 'image size: {{.Size}} bytes'
+
+  secret-scan:
+    name: Secret scan (gitleaks, worktree + history)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out (full history)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks 8.24.2 (checksum-verified)
+        run: |
+          curl -fsSL -o /tmp/gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz
+          echo "fa0500f6b7e41d28791ebc680f5dd9899cd42b58629218a5f041efa899151a8e  /tmp/gitleaks.tar.gz" \
+            | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          echo "/tmp" >> "$GITHUB_PATH"
+          /tmp/gitleaks version
+
+      - name: Scan worktree and history
+        run: bash scripts/secret-scan.sh --history

@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -111,6 +112,32 @@ class AuthServiceTest {
         ApiException ex = assertThrows(ApiException.class,
             () -> s.login("nobody", "whatever", request()));
         assertEquals("Invalid email or password", ex.getMessage());
+    }
+
+    /**
+     * Phase 5: a failed login must not leak whether the account exists.
+     * The LOGIN_FAILED audit row used to carry the user id when the user
+     * existed and null otherwise, so the audit trail itself was an
+     * account-enumeration oracle. The entity id is now always null;
+     * the attempted identifier is logged identically in both cases.
+     */
+    @Test
+    void failedLoginAuditRowNeverCarriesTheUserId() {
+        AppUser u = user("secret");
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByUsernameOrEmail("operator", "operator"))
+            .thenReturn(Optional.of(u));
+        AuditService audit = mock(AuditService.class);
+        AuthService s = new AuthService(users, mock(TenantMembershipRepository.class),
+            mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
+            mock(UserSessionRepository.class), mock(PasswordResetTokenRepository.class),
+            encoder, new LoginRateLimiter(), audit, mock(PlatformUserRoleRepository.class));
+        assertThrows(ApiException.class, () -> s.login("operator", "wrong", request()));
+        org.mockito.ArgumentCaptor<String> entityId =
+            org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(audit).logRich(eq("LOGIN_FAILED"), eq("AppUser"), entityId.capture(),
+            any(), any(), eq("DENIED"), eq("INVALID_CREDENTIALS"), any());
+        assertEquals(null, entityId.getValue(), "entityId must be null so the row cannot leak account existence");
     }
 
     @Test

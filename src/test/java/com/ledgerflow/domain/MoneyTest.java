@@ -32,6 +32,29 @@ class MoneyTest {
         assertThrows(IllegalArgumentException.class, () -> Money.feeFor(-1));
     }
 
+    /**
+     * Fee overflow guard (Phase 5): a single amount is capped at
+     * MAX_AMOUNT_PAISE (Rs 10 crore). The boundary itself is accepted
+     * and its fee is exact; one paise above it is rejected, so
+     * feeFor can never overflow a long.
+     */
+    @Test
+    void amountAtBoundIsAcceptedAndItsFeeIsExact() {
+        assertEquals(10_000_000_000L, Money.MAX_AMOUNT_PAISE);
+        assertEquals(200_000_000L, Money.feeFor(Money.MAX_AMOUNT_PAISE));
+        assertEquals(9_800_000_000L, Money.netPayableFor(Money.MAX_AMOUNT_PAISE));
+    }
+
+    @Test
+    void amountAboveBoundIsRejected() {
+        assertThrows(IllegalArgumentException.class,
+            () -> Money.feeFor(Money.MAX_AMOUNT_PAISE + 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> Money.feeFor(Long.MAX_VALUE));
+        assertThrows(IllegalArgumentException.class,
+            () -> Money.checkAmount(Money.MAX_AMOUNT_PAISE + 1));
+    }
+
     @Test
     void formatIsHumanReadable() {
         assertEquals("Rs 100.00", Money.format(10_000));

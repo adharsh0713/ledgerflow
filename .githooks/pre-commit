@@ -1,0 +1,13 @@
+#!/bin/bash
+# Pre-commit hook: secret scan before every commit.
+# Install with: git config core.hooksPath .githooks
+# (CI in Phase 6 runs the same scan on every push.)
+#
+# Runs gitleaks when it is on PATH; otherwise runs the grep fallback
+# in scripts/secret-scan.sh. A finding blocks the commit unless it is
+# covered by .gitleaksignore (accepted findings with an expiry — see
+# docs/SECURITY_SCAN_EXCEPTIONS.md). Never bypass with --no-verify
+# for a real finding; rotate the secret instead.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+bash scripts/secret-scan.sh

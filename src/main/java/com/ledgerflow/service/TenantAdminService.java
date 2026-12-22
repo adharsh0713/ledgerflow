@@ -72,6 +72,9 @@ public class TenantAdminService {
     private final AuthService authService;
     private final PasswordEncoder passwordEncoder;
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     public TenantAdminService(TenantRepository tenantRepository,
                               TenantMembershipRepository membershipRepository,
                               TenantInvitationRepository invitationRepository,
@@ -138,6 +141,19 @@ public class TenantAdminService {
     /** Every tenant gets its own copy of the 4-account chart (V2 seed). */
     @Transactional
     public void seedChartOfAccounts(UUID tenantId) {
+        // ledger_accounts is RLS-protected and the caller may have no
+        // tenant context (platform tenant creation) or another tenant's:
+        // pin the GUC to the tenant being seeded, transaction-locally.
+        if (entityManager != null) {
+            try {
+                entityManager.createNativeQuery(
+                        "SELECT set_config('app.tenant_id', ?1, true)")
+                    .setParameter(1, tenantId.toString())
+                    .getSingleResult();
+            } catch (RuntimeException ignored) {
+                // No active transaction / test double: checkout GUC applies.
+            }
+        }
         String[][] chart = {
             {"1000", "Processor Receivable", "ASSET"},
             {"2000", "Merchant Payable", "LIABILITY"},

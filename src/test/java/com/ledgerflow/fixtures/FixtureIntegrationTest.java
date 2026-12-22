@@ -54,6 +54,7 @@ class FixtureIntegrationTest {
     @Autowired TenantRepository tenantRepository;
     @Autowired PaymentRepository paymentRepository;
     @Autowired PaymentService paymentService;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test
     void smokeProfileGeneratesGoldenDataAndIsIdempotent() throws Exception {
@@ -88,9 +89,33 @@ class FixtureIntegrationTest {
         assertEquals(83_300, second.totals().netPayablePaise());
 
         // Reset removes the fixture tenant; the manifest file survives.
+        UUID fixtureTenant = tenantRepository.findBySlug("fx-smoke-default")
+            .orElseThrow().getId();
         assertEquals(1, resetService.reset("smoke").size());
         assertTrue(tenantRepository.findBySlug("fx-smoke-default").isEmpty());
         assertTrue(Path.of("target/fixture-manifests/smoke-seed-42.json").toFile().exists());
+        // No tenant-owned rows survive (holder pinned so RLS cannot
+        // hide leftovers), journal triggers are re-enabled, and a
+        // second reset is a no-op.
+        TenantContextHolder.set(fixtureTenant);
+        try {
+            for (String table : java.util.List.of("payments", "journal_entries",
+                    "journal_entry_lines", "settlement_batches", "merchants")) {
+                Integer left = jdbc.queryForObject(
+                    "SELECT count(*) FROM " + table + " WHERE tenant_id = ?",
+                    Integer.class, fixtureTenant);
+                assertEquals(0, left, table + " rows survive reset");
+            }
+        } finally {
+            TenantContextHolder.clear();
+        }
+        Integer enabled = jdbc.queryForObject(
+            "SELECT count(*) FROM pg_trigger WHERE tgname IN"
+                + " ('trg_journal_entries_immutable',"
+                + "  'trg_journal_entry_lines_immutable') AND tgenabled = 'O'",
+            Integer.class);
+        assertEquals(2, enabled, "journal immutability triggers re-enabled");
+        assertEquals(0, resetService.reset("smoke").size());
     }
 
     @Test

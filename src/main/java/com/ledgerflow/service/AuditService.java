@@ -23,6 +23,9 @@ public class AuditService {
 
     private final AuditLogRepository auditLogRepository;
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     public AuditService(AuditLogRepository auditLogRepository) {
         this.auditLogRepository = auditLogRepository;
     }
@@ -57,7 +60,29 @@ public class AuditService {
         entry.setOutcome(outcome == null ? "SUCCESS" : outcome);
         entry.setReasonCode(reasonCode);
         entry.setMetadata(metadataJson);
+        pinTenantGuc(entry.getTenantId());
         auditLogRepository.save(entry);
+    }
+
+    /**
+     * audit_logs is RLS-protected: the row's tenant must match the
+     * connection GUC or WITH CHECK rejects the insert. Callers such as
+     * platform tenant creation and invitation acceptance audit a tenant
+     * other than the request context (or none), so pin the GUC to the
+     * audit row's tenant, transaction-locally (set_config is_local=true)
+     * so it cannot leak to the pool. No-op outside a JPA transaction
+     * (unit tests construct this service directly).
+     */
+    private void pinTenantGuc(UUID tenantId) {
+        if (entityManager == null || tenantId == null) return;
+        try {
+            entityManager.createNativeQuery("SELECT set_config('app.tenant_id', ?1, true)")
+                .setParameter(1, tenantId.toString())
+                .getSingleResult();
+        } catch (RuntimeException ignored) {
+            // No active transaction / non-Postgres test double: the
+            // checkout-time GUC from TenantAwareDataSource still applies.
+        }
     }
 
     /** Record a denied privileged operation (SAAS §16.6). Never throws. */

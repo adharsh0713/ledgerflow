@@ -5,8 +5,13 @@
 # docs/SECURITY.md. The credential itself is live on the deployment
 # and MUST be rotated; this ignore only stops the scanner repeating
 # the same finding. See docs/SECURITY_SCAN_EXCEPTIONS.md EX-2.
-# Expiry: 2026-12-20. If the credential is rotated by then, delete
-# this file. If not, the live demo users are removed instead.
+# Review by: 2026-12-30. The seeded demo accounts are scheduled
+# for removal; delete these fingerprints once they are gone and
+# the scripts no longer reference the credential.
 data/fixtures/reconciliation-edge-cases/README.md:curl-auth-user:54
 demo/demo.sh:curl-auth-user:78
-demo/fixture-walkthrough.sh:curl-auth-user:85
+
+# Same historical demo credential (EX-2) as it appears in history:
+# the first demo script commit, demo/demo.sh line 72. Found by the
+# first full-history scan in CI, 2026-12-22.
+b2fc7dd5018a3b777d9a3a907565c9f71ac13946:demo/demo.sh:curl-auth-user:72

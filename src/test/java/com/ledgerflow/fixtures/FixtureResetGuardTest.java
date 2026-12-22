@@ -45,6 +45,36 @@ class FixtureResetGuardTest {
     }
 
     @Test
+    void remoteHostIsRefusedEvenOnLocalProfile() {
+        MockEnvironment env = new MockEnvironment();
+        env.setActiveProfiles("local");
+        assertThrows(IllegalStateException.class, () -> FixtureResetService.requireDevOnly(env,
+            "jdbc:postgresql://db.example.com:5432/ledgerflow"));
+        assertThrows(IllegalStateException.class, () -> FixtureResetService.requireDevOnly(env,
+            "jdbc:postgresql://10.0.0.5:5432/ledgerflow"));
+        assertThrows(IllegalStateException.class, () -> FixtureResetService.requireDevOnly(env,
+            null));
+    }
+
+    @Test
+    void loopbackVariantsAreAllowed() {
+        MockEnvironment env = new MockEnvironment();
+        env.setActiveProfiles("local");
+        assertDoesNotThrow(() -> FixtureResetService.requireDevOnly(env,
+            "jdbc:postgresql://127.0.0.1:5433/ledgerflow"));
+        assertDoesNotThrow(() -> FixtureResetService.requireDevOnly(env,
+            "jdbc:postgresql://[::1]:5432/ledgerflow"));
+    }
+
+    @Test
+    void localPlusProdProfileIsRefused() {
+        MockEnvironment env = new MockEnvironment();
+        env.setActiveProfiles("local", "prod");
+        assertThrows(IllegalStateException.class, () -> FixtureResetService.requireDevOnly(env,
+            "jdbc:postgresql://localhost:5432/ledgerflow"));
+    }
+
+    @Test
     void neonUrlIsRefusedEvenOnLocalProfile() {
         MockEnvironment env = new MockEnvironment();
         env.setActiveProfiles("local");

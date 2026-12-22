@@ -10,3 +10,8 @@
 # the scripts no longer reference the credential.
 data/fixtures/reconciliation-edge-cases/README.md:curl-auth-user:54
 demo/demo.sh:curl-auth-user:78
+
+# Same historical demo credential (EX-2) as it appears in history:
+# the first demo script commit, demo/demo.sh line 72. Found by the
+# first full-history scan in CI, 2026-12-22.
+b2fc7dd5018a3b777d9a3a907565c9f71ac13946:demo/demo.sh:curl-auth-user:72

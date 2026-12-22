@@ -1,0 +1,70 @@
+# LedgerFlow CD — MANUAL deploy to Antideploy. See docs/CI_CD.md.
+#
+# Deliberately workflow_dispatch ONLY: no deploy on push, ever. The
+# deploy hold ("nothing deploys without the user's explicit
+# go-ahead") is encoded here as two gates:
+#   1. a human must start this workflow by hand, and
+#   2. the deploy job runs in the `production` GitHub environment
+#      (master branch only; required-reviewer rules need a paid plan
+#      on private repos, verified 2026-12-14), and the dispatcher
+#      must type DEPLOY in the confirm input.
+# The verify job re-runs the full test suite (unit + Testcontainers
+# integration) on the exact commit being deployed, so a deploy can
+# never ship code whose tests have not passed on that commit — this
+# is also why Antideploy's GitHub App auto-deploy-on-push is NOT
+# used: it would bypass the test gate and the deploy hold.
+#
+# Required secret: ANTIDEPLOY_PROJECT_KEY (project key from the
+# Antideploy dashboard, scoped to this application only).
+
+name: Deploy (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY to confirm this manual production deploy"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Full test suite on the commit to deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run full test suite (unit + Testcontainers integration)
+        run: mvn -B test
+
+  deploy:
+    name: Deploy to Antideploy
+    needs: verify
+    if: inputs.confirm == 'DEPLOY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Deploy + poll + health-check
+        env:
+          ANTIDEPLOY_PROJECT_KEY: ${{ secrets.ANTIDEPLOY_PROJECT_KEY }}
+        run: bash scripts/deploy-antideploy.sh

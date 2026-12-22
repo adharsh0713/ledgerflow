@@ -88,7 +88,34 @@
   assuming it is fast enough.
 - **Security authorisation tests** (MockMvc + `@WithMockUser`) are not
   yet written; roles are enforced by `@PreAuthorize` and covered
-  manually in the demo.
+  manually in the demo. Phase 5 added service/entry-point level
+  tests for the new security paths (audit export permission, Basic
+  auth failure audit, upload validation) but not MockMvc role tests.
+- **Ledger immutability integration test is authored, not executed.**
+  `LedgerImmutabilityIntegrationTest.java` (Phase 5) needs Docker;
+  compile-checked only. The V8 trigger itself was verified with psql
+  on the scratch DB instead (see `docs/FIX_PROGRAM_PROGRESS.md`).
+- **Dependency findings remaining (Phase 5).** 71 OSV records still
+  affect the pinned platform versions (Jackson 2.17.3, Tomcat
+  10.1.42, Spring Framework 6.1.21, Spring Security 6.3.10,
+  Micrometer 1.13.15, Spring Data Commons 3.3.13, Spring Boot
+  3.3.13). All are triaged in `docs/SECURITY_SCAN_EXCEPTIONS.md`
+  EX-1 with compensating controls; the fix is a minor-line upgrade
+  (Boot 3.4.x / Jackson 2.18.x), not a patch.
+- **Demo credentials are live on the deployment (Phase 5).**
+  `operator:operator` (and `auditor/auditor`, `merchant/merchant`)
+  are the seeded demo users and were found committed in git history
+  by gitleaks. Rotation is open work — see
+  `docs/SECURITY_SCAN_EXCEPTIONS.md` EX-2.
+- **CORS is still wildcard (Phase 5).** `SecurityConfig` allows
+  `List.of("*")` with `allowCredentials=false`. Tighten to the
+  artifact site's exact origin before any real use — see EX-3.
+- **No JSON body-size cap (Phase 5).** Uploads are capped at 20 MB
+  (413), but API JSON bodies have no explicit size limit — bounded
+  only by the container. Acceptable for a demo; revisit before real
+  use.
+- **Fixture generator not yet run against a real database (Phase 4,
+  open).**
 - **Fixture integration tests are authored, not executed.** The Phase 4
   tests in `FixtureIntegrationTest.java` (smoke golden data +
   idempotency + reset; security-profile isolation) need Docker;

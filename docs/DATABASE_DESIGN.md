@@ -22,6 +22,18 @@ PostgreSQL 16, Flyway migrations, Hibernate `ddl-auto: validate`
   `'COMPLETED'`); three tenant-leading indexes (see Indexes (V7)).
   No composite FKs, so no ordering hazard; the backfill touches only
   the status label, never financial rows.
+- **V8** — security hardening (Phase 5): immutability triggers on
+  `journal_entries` and `journal_entry_lines` (BEFORE UPDATE OR
+  DELETE, mirroring the V4 audit trigger), and
+  `chk_payment_amount_max CHECK (amount_paise <= 10000000000)`
+  (Rs 10 crore bound, see `docs/ACCOUNTING_POLICY.md`). The
+  pre-check aborts loudly if any existing payment exceeds the bound;
+  it loops `tenants` setting `app.tenant_id` per tenant, because
+  FORCE RLS would otherwise hide other tenants' rows and make the
+  check vacuous (the V6 pre-check has that weakness). No composite
+  FKs. Verified with psql on the scratch DB: UPDATE/DELETE on
+  entries and lines rejected, 10,000,000,001 paise rejected,
+  10,000,000,000 accepted.
 
 ## Constraints that carry correctness (not just the app)
 | Constraint | Where | Why |
@@ -29,6 +41,8 @@ PostgreSQL 16, Flyway migrations, Hibernate `ddl-auto: validate`
 | `uq_payment_merchant_reference` | payments | a merchant's reference identifies one payment |
 | `chk_payment_captured` | payments | captured <= authorised |
 | `chk_payment_refunded` | payments | refunded <= captured |
+| `chk_payment_amount_max` (V8) | payments | amount <= 10,000,000,000 paise (Rs 10 crore) |
+| `trg_journal_entries_immutable` / `trg_journal_entry_lines_immutable` (V8) | journal_entries, journal_entry_lines | posted entries cannot be updated or deleted |
 | `chk_line_one_side` | journal_entry_lines | a line is debit OR credit |
 | `uq_settlement_tenant_merchant_period` | settlement_batches | one batch per merchant per period |
 | `uq_idempotency_tenant_key_scope` | idempotency_records | a retry cannot double-post |

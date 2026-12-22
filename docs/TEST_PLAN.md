@@ -3,7 +3,7 @@
 ## Unit tests (no database, no Docker) — `mvn test -Dtest='!LedgerFlowIntegrationTest,!TenantIsolationIntegrationTest,!ReliabilityIntegrationTest'`
 | Test | What it proves |
 | --- | --- |
-| `MoneyTest` | 2% fee, half-up rounding, ₹100 → ₹2 fee / ₹98 net, negative rejected; split-refund fee reversal is per-call (two 25-paise refunds reverse 2, fee-on-total(50) is 1) |
+| `MoneyTest` | 2% fee, half-up rounding, ₹100 → ₹2 fee / ₹98 net, negative rejected; split-refund fee reversal is per-call (two 25-paise refunds reverse 2, fee-on-total(50) is 1); **Phase 5:** amount bound — fee at exactly 10,000,000,000 paise is 200,000,000 / net 9,800,000,000, and `Long.MAX_VALUE` is rejected |
 | `PaymentStatusTest` | happy-path transitions allowed; invalid transitions rejected |
 | `StatementMatcherTest` | exact match, date tolerance, amount/date mismatch, unmatched, ambiguous never auto-matched |
 | `IdempotencyServiceTest` | same body → same hash; different body → different hash; canonical (v2) hash is field-order independent and includes currency; null amount hashes differently from any amount; legacy (v1) concat reproduces the old values |
@@ -15,7 +15,13 @@
 | `PaymentTimelineTest` (Phase 3) | keyset cursor round-trip (last row's createdAt+id), partial last page has no next cursor, invalid cursor → 400, page size clamped to 100 |
 | `PaginationTest` (Phase 3) | size clamped to 100, negative page → 0, size < 1 → default |
 | `ApiRateLimiterTest` (Phase 3) | limit enforced, separate keys independent, window expiry, 429 with code `RATE_LIMITED` |
-| `GlobalExceptionHandlerTest` (Phase 3: +2 tests) | pool-exhaustion cause chain → 503 `POOL_EXHAUSTED`; non-pool `CannotCreateTransactionException` stays 500 (red-green: the first handler version mapped every transaction failure to 503 and this test failed on it) |
+| `GlobalExceptionHandlerTest` (Phase 3: +2 tests; **Phase 5: +5 tests**) | pool-exhaustion cause chain → 503 `POOL_EXHAUSTED`; non-pool `CannotCreateTransactionException` stays 500 (red-green: the first handler version mapped every transaction failure to 503 and this test failed on it); **Phase 5:** unmatched path → 404 (not 500), `NoHandlerFoundException` → 404, oversize upload → 413 `UPLOAD_TOO_LARGE`, generic multipart failure → 400, catch-all logs through the redactor (proves `hunter2` / `sk_live_abc123` absent from log output and the correlationId present) |
+| `CsvSanitizerTest` (**Phase 5, new**) | `= + - @ \| %` starters prefixed, leading spaces/tabs skipped before the check, tab/CR starters neutralised (CR cell also RFC 4180-quoted), plain values untouched, comma/quote/newline quoted |
+| `LogRedactorTest` (**Phase 5, new**) | `password`/`token`/`api_key`/`Authorization: Bearer` masked, `sk_live_` secret masked, BCrypt hash masked, CR/LF stripped (log injection), public `ak_...` ids not masked |
+| `ReconciliationUploadValidationTest` (**Phase 5, new**) | `.csv` accepted, `.txt` → 415, wrong content type → 415, missing content type accepted (curl), uppercase `.CSV` accepted |
+| `BasicAuthFailureAuditEntryPointTest` (**Phase 5, new**) | Basic 401 audited as `LOGIN_FAILED` with no user id and no password, no `Authorization` header → not audited, audit failure never breaks the 401, failure counts towards the login rate limiter |
+| `ReportingServiceAuditExportTest` (**Phase 5, new**) | export requires `AUDIT_EXPORT` (MERCHANT_VIEWER denied), newest-first ordering, 1,000-row cap, formula cells sanitised in the output |
+| `AuthServiceTest` (**Phase 5: +1 test**) | failed-login audit row never carries the user id, whether or not the account exists |
 | `FixtureOracleTest` (Phase 4) | independent oracle: hand-computed demo totals (gross 85000 / fee 1700 / net 83300), 2% half-up fee edges, per-call split-refund reversal (two 25-paise refunds reverse 2, fee-on-total(50) is 1), full refund leaves 0 payable, Northwind settlement net 88200, uncaptured payments contribute 0 |
 | `FixturePlanTest` (Phase 4) | same seed → identical load plan, different seed → different plan, load counts, smoke = the three-payment golden set, demo names `demo-acme`/`ACME-RETAIL`/`PAY-DEMO-001` with hand-verified tenant totals, security profile shares names/refs across two tenants |
 | `FixtureCliArgsTest` (Phase 4) | the doc's exact command shape parses (`fixtures --seed 42 --tenants 3 --payments 10000`), `--profile load-10k`, `fixtures reset --namespace demo`, unknown command/profile rejected, default namespace = profile name |
@@ -23,27 +29,30 @@
 | `FixtureEdgeCasesTest` (Phase 4) | edge CSVs on disk vs the oracle: exact-match 1 matched / 4 UNMATCHED_INTERNAL, amount-mismatch 1 + 4 spillover, ambiguous 1 + 3 spillover, date-mismatch 1 with no spillover, formula-injection rows inert (0 matched / 9 exceptions), duplicate-ref and malformed files rejected whole |
 | `FixtureServiceTest` (Phase 4) | orchestration against mocked services: smoke run drives create/authorize/capture/settlement/import and writes a manifest with the golden totals; a settlement net 1 paise off the oracle fails the run instead of writing a manifest; replay skips already-existing payments and never re-creates them |
 
-## Coverage (JaCoCo, Phase 4)
+## Coverage (JaCoCo, Phase 5)
 
 JaCoCo 0.8.11 (`prepare-agent` + `report` on the test phase).
-Measured 2026-12-06 after the full unit run (132 tests):
+Measured 2026-12-06 after the full unit run (164 tests, Phase 5):
 
 | Counter | Covered | Missed | Coverage |
 | --- | --- | --- | --- |
-| Lines | 1,076 | 2,256 | 32.3% |
-| Instructions | 6,571 | 12,198 | 35.0% |
-| Branches | 372 | 939 | 28.4% |
-| Methods | 218 | 410 | 34.7% |
-| Classes | 81 | 67 | 54.7% |
+| Lines | 1,186 | 2,256 | 34.5% |
+| Instructions | 7,248 | 12,156 | 37.4% |
+| Branches | 434 | 947 | 31.4% |
+| Methods | 236 | 409 | 36.6% |
+| Classes | 86 | 65 | 57.0% |
 
-The figure is still low because the unit suite covers pure logic (domain,
-matcher, validation, limiter, pagination, fixtures) while the service and
-controller code is exercised mainly by the Testcontainers integration
-tests, which cannot run in the sandbox (no Docker). Do not quote a
-higher number: this is the measured one. Raising it requires running
-the integration tests on a Docker-enabled host (or CI) with JaCoCo
-attached to those runs. See `target/site/jacoco/index.html` after
-`mvn test`.
+(Phase 4 was 32.3% lines / 35.0% instructions on 132 tests; the
+Phase 5 delta is the 32 new unit tests. Classes counts classes with
+at least one covered line.) The figure is still low
+because the unit suite covers pure logic (domain, matcher,
+validation, limiter, pagination, fixtures, security helpers) while
+the service and controller code is exercised mainly by the
+Testcontainers integration tests, which cannot run in the development environment
+(no Docker). Do not quote a higher number: this is the measured
+one. Raising it requires running the integration tests on a
+Docker-enabled host (or CI) with JaCoCo attached to those runs.
+See `target/site/jacoco/index.html` after `mvn test`.
 
 ## Integration tests (real PostgreSQL via Testcontainers, needs Docker)
 `mvn test -Dtest=LedgerFlowIntegrationTest`
@@ -51,6 +60,22 @@ attached to those runs. See `target/site/jacoco/index.html` after
 9 integration tests exist in `LedgerFlowIntegrationTest.java`. (An earlier
 version of this plan listed 14 scenarios; 4 of them were never written —
 see below.)
+
+## Ledger immutability integration tests (Phase 5, real PostgreSQL via Testcontainers, needs Docker)
+`mvn test -Dtest=LedgerImmutabilityIntegrationTest`
+
+**Authored in Phase 5, NOT executed: there is no Docker in the
+development environment, so these tests were compile-checked only
+(`mvn test-compile -o` green). Never treat them as passing until they
+have actually run on a Docker-enabled host or CI. The trigger itself
+was verified directly with psql on the scratch database (see
+`docs/FIX_PROGRAM_PROGRESS.md` Phase 5).**
+
+| Test | What it proves |
+| --- | --- |
+| `postedJournalEntryCannotBeUpdatedOrDeleted` | UPDATE and DELETE on a posted `journal_entries` row are rejected by the V8 trigger |
+| `postedJournalLineCannotBeUpdatedOrDeleted` | UPDATE and DELETE on `journal_entry_lines` are rejected by the V8 trigger |
+| `paymentAboveTheBoundIsRejectedByTheDatabase` | inserting a payment above 10,000,000,000 paise violates `chk_payment_amount_max` |
 
 | Test | What it proves |
 | --- | --- |
@@ -68,7 +93,7 @@ see below.)
 `mvn test -Dtest=PerformanceIntegrationTest`
 
 **Authored in Phase 3, NOT executed: there is no Docker in the
-sandbox, so these tests were compile-checked only
+development environment, so these tests were compile-checked only
 (`mvn test-compile -o` green). Never treat them as passing until they
 have actually run on a Docker-enabled host or CI.**
 
@@ -83,7 +108,7 @@ have actually run on a Docker-enabled host or CI.**
 `mvn test -Dtest=ReliabilityIntegrationTest`
 
 **Authored in Phase 2, NOT executed: there is no Docker in the
-sandbox, so these tests were compile-checked only
+development environment, so these tests were compile-checked only
 (`mvn test-compile -o` green). Never treat them as passing until they
 have actually run on a Docker-enabled host (user's Windows machine or
 CI, Phase 6).** Time is fixed for the class (2026-12-03T18:29:59Z,
@@ -114,7 +139,7 @@ reset single-use/expiry, audit immutability and role-change audit.
 `mvn test -Dtest=FixtureIntegrationTest`
 
 **Authored in Phase 4, NOT executed: there is no Docker in the
-sandbox, so these tests were compile-checked only
+development environment, so these tests were compile-checked only
 (`mvn test-compile -o` green). Never treat them as passing until they
 have actually run on a Docker-enabled host or CI. The same
 orchestration is covered at unit level (mocked services) by

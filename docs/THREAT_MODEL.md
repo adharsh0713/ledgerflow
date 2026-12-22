@@ -1,0 +1,83 @@
+# Threat model (Phase 5, STRIDE)
+
+LedgerFlow is a simulated merchant settlement and reconciliation
+engine: an operator creates merchants, payments move through
+AUTHORIZED → CAPTURED → SETTLED, statements are imported and
+reconciled, and auditors read the audit log. There is no real money
+and no real customer data — the damage model is therefore wrong
+settlement figures, a corrupted ledger, a leaked demo credential,
+and a demo that lies about its own state. The model is written for
+that blast radius, not for a production payment processor.
+
+## Data flow and trust boundaries
+
+```
+Browser / API client (untrusted)
+  │  HTTPS (Antideploy) / HTTP localhost
+  ▼
+Embedded Tomcat ── Spring Security (Basic + cookie session, CSRF check)
+  │  boundary: authentication + authorization (roles, permissions, tenant)
+  ▼
+Controllers (validation, rate limits, idempotency keys)
+  │  boundary: input validation + tenant scoping
+  ▼
+Services (Money, LedgerService, ReconciliationService, ReportingService)
+  │  boundary: business rules (double-entry, state machine, amount bound)
+  ▼
+JPA / Flyway migrations ── PostgreSQL
+  │  boundary: RLS per tenant, immutability triggers (audit log V4,
+  │  journal V8), CHECK constraints, append-only audit
+  ▼
+Audit log (append-only) ── read by auditors via AUDIT_READ / AUDIT_EXPORT
+```
+
+Trust boundaries: (1) client ↔ server — everything from the client
+is untrusted, including the tenant header; (2) controller ↔ service
+— validation is re-checked at the service layer for anything
+security-relevant (amount bound is enforced in `Money`, not just in
+DTO annotations); (3) app ↔ database — RLS and triggers are the
+last line of defence if application code is bypassed; (4) tenant ↔
+tenant — enforced by RLS + the tenant filter, never by client
+supplied ids alone.
+
+## STRIDE threats
+
+| # | Threat | Category | Mitigation | Residual |
+|---|---|---|---|---|
+| T1 | Attacker guesses a demo credential / brute-forces login | Spoofing | BCrypt hashes; per-user+IP rate limiter (5 attempts / 15 min); failed logins audited without leaking account existence; generic 401s | Demo credentials are weak by design (EX-2); rotate them |
+| T2 | Attacker reads another tenant's payments/ledger | Information disclosure | RLS on all tenant tables; `TenantAwareDataSource` sets `app.tenant_id` per request; controllers scope by tenant | A superuser connection bypasses RLS — never connect as superuser; the app user is NOSUPERUSER |
+| T3 | Attacker tampers with a posted journal entry to change settlement figures | Tampering | V8 trigger rejects UPDATE/DELETE on `journal_entries` and `journal_entry_lines`; audit log append-only (V4) | A DB superuser could drop the trigger; no mitigation in-app — deployment access control is the control |
+| T4 | Attacker posts a huge amount and overflows the fee arithmetic | Tampering | `Money.MAX_AMOUNT_PAISE` = 10,000,000,000 paise (Rs 10 crore) enforced in `Money.checkAmount`, DTO `@Max`, and the V8 CHECK constraint; fee arithmetic is safe past 10^18 | Bound is a policy choice, documented in `docs/ACCOUNTING_POLICY.md`; a future real deployment must re-derive it |
+| T5 | Attacker imports a statement file to execute code / overwrite files | Tampering / Elevation | Upload gate: `.csv` extension, content-type allow-list, 20 MB cap, 415/413 rejections; filename traversal guard (Phase 3); parser reads the file as text only, never executes it | Parser edge cases are covered by the Phase 4 edge-case fixtures; a malicious CSV can still carry formula refs — stored verbatim (needed for matching), neutralised at export |
+| T6 | Attacker opens an exported CSV in Excel and a formula cell runs | Tampering | `CsvSanitizer` prefixes `'` to cells starting (after leading spaces/tabs) with `= + - @ \| %` or with tab/CR, and RFC 4180-quotes cells containing comma/quote/newline | Imported statement values are stored verbatim by design; any future export path must route through `CsvSanitizer` |
+| T7 | Attacker replays a request to double-charge / double-settle | Repudiation / Tampering | Idempotency keys (Phase 3); `IdempotencyService` logs redacted keys; reconciliation re-import replays without duplicates (verified live in Phase 4) | Idempotency window is bounded; replay after expiry is a business decision, not a security hole |
+| T8 | Attacker reads credentials / tokens from logs | Information disclosure | `LogRedactor` masks password/passwd/pwd/secret/token/api_key/auth/cookie/session/csrf in key=value, key: value and JSON forms, Bearer/Basic values, `sk_live_/sk_test_` secrets and BCrypt hashes; strips CR/LF (log injection); redaction test asserts `hunter2` / `sk_live_abc123` never appear in log output | Redaction is pattern-based — a new secret format needs a new pattern; review the pattern list on every new log call |
+| T9 | Attacker enumerates users from error messages / login responses | Information disclosure | Generic 401s; failed-login audit rows carry no user id; error body is `{code, message, correlationId}` with no stack traces, SQL, or internal paths (`GlobalExceptionHandler`); 404 for unknown paths (Phase 5 fix), 405 for wrong method, 409 for invalid transitions | Correlation ids are random UUIDs, not sequential; the 500 body never includes `ex.getMessage()` |
+| T10 | Attacker uses a dependency vulnerability | Elevation / Tampering / DoS | Same-line patch upgrade (Boot 3.3.13 + pins) in Phase 5; OSV scan + SBOM + monthly cadence (`docs/SUPPLY_CHAIN.md`); 71 remaining records triaged in `docs/SECURITY_SCAN_EXCEPTIONS.md` | 71 records need a minor-line upgrade (Boot 3.4.x / Jackson 2.18.x) — scheduled, not done |
+| T11 | Attacker steals a session cookie / CSRFs a state-changing call | Spoofing | `CsrfCheckFilter` for cookie sessions (Phase 1); `SameSite` session cookie; Basic-auth clients are unaffected by CSRF by design | CORS is still wildcard (`List.of("*")`, EX-3) — tighten before real use |
+| T12 | Attacker denies service with huge uploads / huge JSON | DoS | 20 MB multipart cap (413); CSV import capped by file size; rate limiter on login + imports; pagination capped (`Pagination.of` clamps size) | No explicit JSON body-size cap — a very large JSON body is bounded only by the container; acceptable for a demo, revisit before real use |
+| T13 | Insider (operator) resolves an exception they should not | Elevation of privilege | Resolve is OPERATOR-only (Phase 0); auditors get read + export only; the audit docs contradiction was verified resolved in Phase 5 | Role/permission matrix is code, not config — a permission change is a code change, reviewed in git |
+| T14 | Attacker replays an old statement / modifies a settled reconciliation | Repudiation | Reconciliation runs are immutable records with deterministic fingerprints (Phase 3); re-import is idempotent, not overwriting | The audit log is the evidence trail; it is append-only, not tamper-proof against a DB superuser |
+
+## Security stories (the ones that drove Phase 5)
+
+1. As an auditor, I can read the audit log for my tenant, paginated,
+   and export it as a CSV that is safe to open in Excel — without
+   ever being able to change it.
+2. As an operator, I can see that someone tried to log in 40 times
+   and failed, without the system telling me (or the attacker)
+   whether the account exists.
+3. As a maintainer, I can prove the ledger has not been rewritten:
+   the database itself rejects UPDATE/DELETE on posted journal
+   entries, and the scan that proves it is in the repo.
+4. As a maintainer, I can re-run the dependency scan in one command
+   and get the same answer the SBOM in the repo claims.
+
+## Out of scope (explicitly not modelled)
+
+- LLM / prompt-injection surface: none exists (`prompt-injection-
+  defense` skill not applicable, recorded in the progress log).
+- Physical security of the host, and the Antideploy platform itself.
+- Availability beyond the single-instance demo (no HA, no WAF).
+- Real-money settlement, PCI scope, and PII handling — the system
+  processes simulated payments with no cardholder data.

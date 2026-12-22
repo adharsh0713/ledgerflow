@@ -103,10 +103,15 @@ class PerformanceIntegrationTest {
         assertEquals(10_000, result.totalRows());
         assertEquals(10_000, result.processedRows(), "progress must reach the last row");
         assertEquals(200, result.matchedCount());
-        // 9,800 unmatched-external; the 200 captured payments are all
-        // referenced, so no unmatched-internal exceptions.
-        assertEquals(9_800, result.exceptionCount());
-        assertEquals(0, result.suppressedExceptionCount());
+        // 9,800 unmatched-external, but stored exceptions are capped
+        // per import (MAX_EXCEPTIONS_PER_IMPORT = 1000); the rest are
+        // counted as suppressed, not stored. Suppressed is >= 8,800
+        // because the completion scan is tenant-wide and sibling
+        // methods' captured payments can add unmatched-internal.
+        assertEquals(1_000, result.exceptionCount(),
+            "stored exceptions are capped per import");
+        assertTrue(result.suppressedExceptionCount() >= 8_800,
+            "the remaining unmatched-external are counted, not stored");
         // Re-import replays without duplicating anything.
         ReconciliationImportResponse replay = reconciliationService.importStatement(
             csv.toString().getBytes(StandardCharsets.UTF_8), "perf-10k.csv", "operator");

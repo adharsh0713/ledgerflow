@@ -98,7 +98,7 @@ class ReliabilityIntegrationTest {
     static class FixedClockConfig {
         @Bean
         @Primary
-        Clock clock() {
+        Clock fixedClock() {
             return Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         }
     }
@@ -109,10 +109,13 @@ class ReliabilityIntegrationTest {
      * code never sees them.
      */
     static class TestLedgerService extends LedgerService {
-        volatile boolean failAfterPost = false;
-        volatile boolean blockInPost = false;
-        volatile CountDownLatch enteredPost = new CountDownLatch(1);
-        volatile CountDownLatch releasePost = new CountDownLatch(1);
+        // Static: the injected bean is a CGLIB transactional proxy whose
+        // instance fields are never initialised, so instance state set
+        // from the test would not reach the target object.
+        static volatile boolean failAfterPost = false;
+        static volatile boolean blockInPost = false;
+        static volatile CountDownLatch enteredPost = new CountDownLatch(1);
+        static volatile CountDownLatch releasePost = new CountDownLatch(1);
 
         TestLedgerService(com.ledgerflow.repository.JournalEntryRepository journals,
                           com.ledgerflow.repository.LedgerAccountRepository accounts,
@@ -160,7 +163,7 @@ class ReliabilityIntegrationTest {
     static class TestLedgerConfig {
         @Bean
         @Primary
-        LedgerService ledgerService(
+        LedgerService testLedgerService(
                 com.ledgerflow.repository.JournalEntryRepository journals,
                 com.ledgerflow.repository.LedgerAccountRepository accounts,
                 PaymentRepository payments,
@@ -277,14 +280,28 @@ class ReliabilityIntegrationTest {
         var refundEntry = entries.stream()
             .filter(e -> e.getDescription() != null && e.getDescription().startsWith("Refund"))
             .findFirst().orElseThrow();
-        assertEquals(4_000, refundEntry.totalCredits());
-        assertEquals(4_000, refundEntry.totalDebits());
-        assertEquals(3_920, refundEntry.getLines().stream()
-            .filter(l -> "2000".equals(l.getAccount().getCode()))
-            .mapToLong(l -> l.getDebitPaise()).sum());
-        assertEquals(80, refundEntry.getLines().stream()
-            .filter(l -> "3000".equals(l.getAccount().getCode()))
-            .mapToLong(l -> l.getDebitPaise()).sum());
+        // Lines are lazy and the test runs outside a session: read the
+        // posted amounts back with SQL instead of the entity graph.
+        Long credits = jdbc.queryForObject(
+            "SELECT COALESCE(SUM(credit_paise),0) FROM journal_entry_lines"
+                + " WHERE journal_entry_id = ?", Long.class, refundEntry.getId());
+        Long debits = jdbc.queryForObject(
+            "SELECT COALESCE(SUM(debit_paise),0) FROM journal_entry_lines"
+                + " WHERE journal_entry_id = ?", Long.class, refundEntry.getId());
+        assertEquals(4_000, credits);
+        assertEquals(4_000, debits);
+        Long payableDebit = jdbc.queryForObject(
+            "SELECT COALESCE(SUM(l.debit_paise),0) FROM journal_entry_lines l"
+                + " JOIN ledger_accounts a ON a.id = l.ledger_account_id"
+                + " WHERE l.journal_entry_id = ? AND a.code = '2000'",
+            Long.class, refundEntry.getId());
+        assertEquals(3_920, payableDebit);
+        Long feeDebit = jdbc.queryForObject(
+            "SELECT COALESCE(SUM(l.debit_paise),0) FROM journal_entry_lines l"
+                + " JOIN ledger_accounts a ON a.id = l.ledger_account_id"
+                + " WHERE l.journal_entry_id = ? AND a.code = '3000'",
+            Long.class, refundEntry.getId());
+        assertEquals(80, feeDebit);
         // Merchant payable: 9800 after capture, 5880 after the refund.
         assertEquals(5_880, ledgerService.merchantLedger(m).merchantPayableBalancePaise());
         assertEquals(1, outboxCount("PAYMENT_REFUNDED"), "one outbox event for the refund");

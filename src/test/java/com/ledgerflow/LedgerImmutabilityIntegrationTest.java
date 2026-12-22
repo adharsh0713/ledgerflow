@@ -72,9 +72,14 @@ class LedgerImmutabilityIntegrationTest {
 
     private UUID capturedPaymentWithJournal() {
         UUID tenantId = TenantContextHolder.DEFAULT_TENANT_ID;
-        UUID userId = UUID.randomUUID();
-        LedgerFlowPrincipal p = LedgerFlowPrincipal.forUser(userId, "u-op",
-            "u@example.com", "U", "hash", true, List.of(),
+        // Seeded demo operator (V4): AuthorizationService checks the
+        // membership in the database, so a fabricated principal with a
+        // random user id is correctly Forbidden. Unique codes/refs/keys
+        // per call: the three tests share one database.
+        UUID userId = UUID.fromString("00000000-0000-0000-0000-000000000101");
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        LedgerFlowPrincipal p = LedgerFlowPrincipal.forUser(userId, "operator",
+            "operator@ledgerflow.demo", "Demo Operator", "hash", true, List.of(),
             List.of(new LedgerFlowPrincipal.MembershipView(
                 tenantId, "default", "Default", "OPERATIONS_MANAGER", "ACTIVE")));
         SecurityContextHolder.getContext().setAuthentication(
@@ -82,12 +87,14 @@ class LedgerImmutabilityIntegrationTest {
                 p, null, p.getAuthorities()));
         TenantContextHolder.set(tenantId);
         var merchant = merchantService.create(
-            new CreateMerchantRequest("IMM-1", "Immutable Merchant", "imm@example.com"));
+            new CreateMerchantRequest("IMM-" + suffix, "Immutable Merchant", "imm@example.com"));
         PaymentResponse payment = paymentService.createPayment(
-            new CreatePaymentRequest(merchant.id(), "PAY-IMM-1", 10_000, "INR"),
-            "key-imm-1").body();
-        paymentService.authorize(payment.id(), new PaymentActionRequest(null, false), "key-imm-a");
-        paymentService.capture(payment.id(), new PaymentActionRequest(null, false), "key-imm-2");
+            new CreatePaymentRequest(merchant.id(), "PAY-IMM-" + suffix, 10_000, "INR"),
+            "key-imm-" + suffix).body();
+        paymentService.authorize(payment.id(), new PaymentActionRequest(null, false),
+            "key-imm-a-" + suffix);
+        paymentService.capture(payment.id(), new PaymentActionRequest(null, false),
+            "key-imm-c-" + suffix);
         return payment.id();
     }
 

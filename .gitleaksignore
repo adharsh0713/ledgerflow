@@ -9,4 +9,4 @@
 # for removal; delete these fingerprints once they are gone and
 # the scripts no longer reference the credential.
 data/fixtures/reconciliation-edge-cases/README.md:curl-auth-user:54
-demo/demo.sh:curl-auth-user:85
+demo/demo.sh:curl-auth-user:78

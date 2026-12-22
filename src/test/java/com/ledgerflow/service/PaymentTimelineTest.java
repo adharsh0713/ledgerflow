@@ -76,7 +76,8 @@ class PaymentTimelineTest {
         // The cursor decodes to the last row's (createdAt, id).
         String raw = new String(java.util.Base64.getUrlDecoder().decode(page.nextCursor()),
             java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(raw.startsWith("1796083201000|"), "cursor must carry the last row's createdAt");
+        assertTrue(raw.startsWith("2026-12-01T00:00:01Z|"),
+            "cursor must carry the last row's createdAt at full precision");
         assertTrue(raw.endsWith(p2.getId().toString()));
     }
 
@@ -110,6 +111,38 @@ class PaymentTimelineTest {
         assertEquals("PAY-2", ((com.ledgerflow.dto.Dtos.PaymentResponse) page.content().get(0)).merchantReference());
         verify(repo).findTimelineAfter(eq(tenantId), eq(merchantId), eq(null),
             eq(p1.getCreatedAt()), eq(p1.getId()), eq(PageRequest.of(0, 20)));
+    }
+
+    @Test
+    void subMillisecondCursorRoundTripsExactly() {
+        // Regression: epoch-millis truncation re-admitted the cursor row
+        // (real createdAt has microsecond precision), repeating the last
+        // row of every page. The exact instant must reach the query.
+        PaymentRepository repo = mock(PaymentRepository.class);
+        Instant createdAt = Instant.parse("2026-12-01T00:00:00.123456Z");
+        Payment p1 = payment("PAY-1", createdAt);
+        String cursor = PaymentService.encodeCursor(p1);
+        when(repo.findTimelineAfter(eq(tenantId), eq(merchantId), eq(null),
+            eq(createdAt), eq(p1.getId()), any()))
+            .thenReturn(List.of());
+        service(repo).listPaymentsTimeline(merchantId, null, cursor, 20);
+        verify(repo).findTimelineAfter(eq(tenantId), eq(merchantId), eq(null),
+            eq(createdAt), eq(p1.getId()), eq(PageRequest.of(0, 20)));
+    }
+
+    @Test
+    void legacyEpochMillisCursorStillDecodes() {
+        PaymentRepository repo = mock(PaymentRepository.class);
+        UUID id = UUID.randomUUID();
+        String raw = "1796083201000|" + id;
+        String cursor = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        when(repo.findTimelineAfter(eq(tenantId), eq(merchantId), eq(null),
+            eq(Instant.ofEpochMilli(1796083201000L)), eq(id), any()))
+            .thenReturn(List.of());
+        service(repo).listPaymentsTimeline(merchantId, null, cursor, 20);
+        verify(repo).findTimelineAfter(eq(tenantId), eq(merchantId), eq(null),
+            eq(Instant.ofEpochMilli(1796083201000L)), eq(id), eq(PageRequest.of(0, 20)));
     }
 
     @Test

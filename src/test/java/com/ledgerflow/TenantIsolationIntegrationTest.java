@@ -70,13 +70,21 @@ class TenantIsolationIntegrationTest {
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
         .withDatabaseName("ledgerflow")
         .withUsername("ledgerflow")
-        .withPassword("ledgerflow");
+        .withPassword("ledgerflow")
+        // App connects as a NOSUPERUSER NOBYPASSRLS role (see the init
+        // script): the bootstrap user is a superuser and would bypass
+        // RLS even with FORCE, so these tests would prove nothing.
+        .withInitScript("db/test-app-role.sql");
 
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
+        registry.add("spring.datasource.username", () -> "ledgerflow_app");
+        registry.add("spring.datasource.password", () -> "ledgerflow_app");
+        // Flyway migrates as the owner/bootstrap user.
+        registry.add("spring.flyway.url", postgres::getJdbcUrl);
+        registry.add("spring.flyway.user", postgres::getUsername);
+        registry.add("spring.flyway.password", postgres::getPassword);
     }
 
     @Autowired MockMvc mockMvc;
@@ -118,7 +126,12 @@ class TenantIsolationIntegrationTest {
         t.setSlug(slug);
         t.setName(slug);
         t.setStatus("ACTIVE");
-        return tenantRepository.save(t).getId();
+        UUID id = tenantRepository.save(t).getId();
+        // Mirror TenantAdminService.createTenant: every tenant gets its
+        // own chart of accounts, or capture fails "account 1000 not found".
+        TenantContextHolder.set(id);
+        adminService.seedChartOfAccounts(id);
+        return id;
     }
 
     private UUID createUserInTenant(UUID tenantId, String role) {
@@ -179,6 +192,9 @@ class TenantIsolationIntegrationTest {
         UUID managerB = createUserInTenant(tenantB, "OPERATIONS_MANAGER");
         UUID merchantB = merchantIn(tenantB, managerB, "OPERATIONS_MANAGER");
         // Raw insert: a payment row in tenant A referencing tenant B's merchant.
+        // Pin tenant A so RLS WITH CHECK passes and the composite FK is
+        // the thing that rejects the cross-tenant reference.
+        TenantContextHolder.set(tenantA);
         assertThrows(Exception.class, () -> jdbc.update(
             "INSERT INTO payments (id, created_at, updated_at, tenant_id, merchant_id,"
                 + " merchant_reference, amount_paise, currency, status, captured_paise,"
@@ -267,11 +283,14 @@ class TenantIsolationIntegrationTest {
             .andExpect(cookie().exists("LF_SESSION"))
             .andReturn();
         String cookie = ok.getResponse().getHeader("Set-Cookie");
-        String sessionCookie = cookie.split(";", 2)[0];
+        // MockMvc does not parse a raw Cookie header into getCookies()
+        // (a servlet container does), so pass a real Cookie object.
+        jakarta.servlet.http.Cookie sessionCookie = new jakarta.servlet.http.Cookie(
+            "LF_SESSION", cookie.split(";", 2)[0].substring("LF_SESSION=".length()));
         String csrf = com.jayway.jsonpath.JsonPath.read(
             ok.getResponse().getContentAsString(), "$.csrfToken");
 
-        mockMvc.perform(get("/api/v1/me").header("Cookie", sessionCookie))
+        mockMvc.perform(get("/api/v1/me").cookie(sessionCookie))
             .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -280,10 +299,10 @@ class TenantIsolationIntegrationTest {
 
         // Logout revokes: the same cookie no longer authenticates.
         mockMvc.perform(post("/api/v1/auth/logout")
-                .header("Cookie", sessionCookie)
+                .cookie(sessionCookie)
                 .header("X-CSRF-Token", csrf))
             .andExpect(status().isOk());
-        mockMvc.perform(get("/api/v1/me").header("Cookie", sessionCookie))
+        mockMvc.perform(get("/api/v1/me").cookie(sessionCookie))
             .andExpect(status().isUnauthorized());
     }
 

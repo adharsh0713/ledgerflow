@@ -13,7 +13,7 @@ pinned to commit SHAs:
 
 | Job | What it proves |
 |---|---|
-| `test` | Full `mvn -B test` on JDK 17 (Temurin, Maven cache): 164 unit tests plus the Testcontainers integration tests across 6 classes. GitHub-hosted ubuntu runners provide Docker, so this is where the integration tests run against real PostgreSQL; the development environment has no Docker, so locally they only compile. A failure fails the workflow; integration tests are never silently skipped. Surefire and JaCoCo reports upload as artifacts either way. |
+| `test` | Full `mvn -B test` on JDK 17 (Temurin, Maven cache): 169 unit tests plus the Testcontainers integration tests across 6 classes. GitHub-hosted ubuntu runners provide Docker, so this is where the integration tests run against real PostgreSQL; the development environment has no Docker, so locally they only compile. A failure fails the workflow; integration tests are never silently skipped. Surefire and JaCoCo reports upload as artifacts either way. |
 | `docker` | `docker build` of the deployment image. Build only, nothing pushed to a registry. |
 | `secret-scan` | gitleaks 8.24.2 (pinned, SHA-256 verified before running) over the worktree **and full git history** via `scripts/secret-scan.sh --history`. Accepted findings live in `.gitleaksignore` with reasons and a review date. |
 

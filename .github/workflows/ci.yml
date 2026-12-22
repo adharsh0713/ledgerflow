@@ -1,7 +1,7 @@
 # LedgerFlow CI
 #
 # Runs on every push and pull request. Three independent jobs:
-#   test        — full Maven suite: 164 unit tests plus the
+#   test        — full Maven suite: 169 unit tests plus the
 #                 Testcontainers integration tests across 6
 #                 *IntegrationTest classes. GitHub-hosted ubuntu
 #                 runners provide Docker, so the integration tests

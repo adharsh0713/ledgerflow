@@ -324,8 +324,9 @@
       <div class="section-head">
         <h2 class="heading-5">Audit Log</h2>
         <button class="btn btn-ghost" type="button" data-refresh="audit">Refresh</button>
+        <button class="btn btn-ghost" type="button" id="audit-export-btn">Download CSV</button>
       </div>
-      <p class="body-3 muted space-bottom">Role changes, invitations, approvals and denied access attempts. Audit rows are append-only and cannot be edited or deleted.</p>
+      <p class="body-3 muted space-bottom">Role changes, invitations, approvals and denied access attempts. Audit rows are append-only and cannot be edited or deleted. The CSV export (auditors only, newest 1,000 rows) is formula-sanitised.</p>
       <div id="audit-list"></div>
     </section>
 

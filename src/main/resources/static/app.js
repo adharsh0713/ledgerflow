@@ -1066,6 +1066,16 @@
   function loadAuditLog() {
     var box = document.getElementById('audit-list');
     if (!box) return;
+    // CSV export is gated on the audit.export permission, exactly like
+    // the server-side endpoint; the button is hidden, not just disabled,
+    // for roles without it (the server still enforces it).
+    var exportBtn = document.getElementById('audit-export-btn');
+    if (exportBtn) {
+      exportBtn.hidden = !hasPerm('audit.export');
+      exportBtn.onclick = function () {
+        window.location.href = '/api/v1/tenants/' + me.currentTenantId + '/audit-events.csv';
+      };
+    }
     api('/tenants/' + me.currentTenantId + '/audit-events?page=0&size=50').then(function (page) {
       var list = page.content || [];
       if (!list.length) {

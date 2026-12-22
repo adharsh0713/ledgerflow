@@ -117,10 +117,19 @@ public class AuthService {
                 }
                 userRepository.save(user);
             }
-            auditService.logRich("LOGIN_FAILED", "AppUser",
-                user == null ? null : user.getId().toString(),
+            // Phase 5: the audit row must NOT leak whether the account
+            // exists. The entity id used to be the user id when the user
+            // existed and null otherwise, so anyone able to read audit
+            // events could enumerate accounts from LOGIN_FAILED rows.
+            // entityId is therefore always null here; the attempted
+            // identifier is in details in both cases (it cannot
+            // distinguish existing from non-existing accounts), and the
+            // client IP goes in metadata so brute force is detectable.
+            // The attempted password is never logged anywhere.
+            auditService.logRich("LOGIN_FAILED", "AppUser", null,
                 "Failed login for " + emailOrUsername,
-                TenantContextHolder.DEFAULT_TENANT_ID, "DENIED", "INVALID_CREDENTIALS", null);
+                TenantContextHolder.DEFAULT_TENANT_ID, "DENIED", "INVALID_CREDENTIALS",
+                "{\"ip\":\"" + clientIp(req).replace("\\", "").replace("\"", "") + "\"}");
             // Generic message on purpose: never reveal whether the account exists.
             throw ApiException.unauthorized("Invalid email or password");
         }

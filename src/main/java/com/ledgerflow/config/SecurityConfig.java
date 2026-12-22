@@ -1,6 +1,7 @@
 package com.ledgerflow.config;
 
 import com.ledgerflow.security.ApiCredentialAuthenticationFilter;
+import com.ledgerflow.security.BasicAuthFailureAuditEntryPoint;
 import com.ledgerflow.security.CsrfCheckFilter;
 import com.ledgerflow.security.SessionAuthenticationFilter;
 import com.ledgerflow.security.TenantContextFilter;
@@ -48,7 +49,8 @@ public class SecurityConfig {
             SessionAuthenticationFilter sessionFilter,
             ApiCredentialAuthenticationFilter apiCredentialFilter,
             TenantContextFilter tenantContextFilter,
-            CsrfCheckFilter csrfCheckFilter) throws Exception {
+            CsrfCheckFilter csrfCheckFilter,
+            BasicAuthFailureAuditEntryPoint basicAuthFailureAuditEntryPoint) throws Exception {
         http
             .cors(c -> c.configurationSource(corsConfigurationSource()))
             .csrf(AbstractHttpConfigurer::disable) // custom CsrfCheckFilter for cookie sessions
@@ -62,7 +64,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/invitations/*/accept").permitAll()
                 .requestMatchers("/api/v1/**").authenticated()
                 .anyRequest().denyAll())
-            .httpBasic(b -> {})
+            .httpBasic(b -> b.authenticationEntryPoint(basicAuthFailureAuditEntryPoint))
             .addFilterBefore(apiCredentialFilter, BasicAuthenticationFilter.class)
             .addFilterBefore(sessionFilter, BasicAuthenticationFilter.class)
             .addFilterAfter(tenantContextFilter, BasicAuthenticationFilter.class)

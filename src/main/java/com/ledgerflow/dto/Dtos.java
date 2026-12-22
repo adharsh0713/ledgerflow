@@ -1,5 +1,7 @@
 package com.ledgerflow.dto;
 
+import com.ledgerflow.domain.Money;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -30,10 +32,15 @@ public final class Dtos {
     public record CreatePaymentRequest(
         @NotNull UUID merchantId,
         @NotBlank @Size(max = 128) String merchantReference,
-        @Min(value = 1, message = "amountPaise must be positive") long amountPaise,
+        @Min(value = 1, message = "amountPaise must be positive")
+        @Max(value = Money.MAX_AMOUNT_PAISE,
+             message = "amountPaise exceeds the 10,000,000,000 paise single-payment bound")
+        long amountPaise,
         String currency) {}
 
     public record PaymentActionRequest(
+        @Max(value = Money.MAX_AMOUNT_PAISE,
+             message = "amountPaise exceeds the 10,000,000,000 paise single-payment bound")
         Long amountPaise,           // capture/refund amount; null = full amount
         Boolean simulateFailure) {} // if true, the simulated processor fails the attempt
 

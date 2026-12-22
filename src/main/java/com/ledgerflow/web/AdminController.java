@@ -204,6 +204,25 @@ public class AdminController {
         return reportingService.auditEvents(tenantId, action, Pagination.of(page, size));
     }
 
+    /**
+     * Audit-log CSV export (Phase 5): the AUDIT_EXPORT permission
+     * finally has an endpoint. Tenant-scoped, read-only, capped at
+     * 1,000 rows, every cell formula-sanitised (CsvSanitizer).
+     */
+    @GetMapping("/tenants/{tenantId}/audit-events.csv")
+    public ResponseEntity<String> exportAuditEventsCsv(
+            @PathVariable UUID tenantId,
+            @RequestParam(required = false) String action) {
+        rateLimiter.checkList(AuditService.currentActor(), "audit-events-export");
+        resolver.useTenant(tenantId);
+        String csv = reportingService.exportAuditCsv(tenantId, action);
+        return ResponseEntity.ok()
+            .header(org.springframework.http.HttpHeaders.CONTENT_TYPE, "text/csv; charset=UTF-8")
+            .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                "attachment; filename=\"audit-events.csv\"")
+            .body(csv);
+    }
+
     @GetMapping("/tenants/{tenantId}/reports/summary")
     public com.ledgerflow.dto.AuthDtos.ReportSummaryView reportSummary(@PathVariable UUID tenantId) {
         resolver.useTenant(tenantId);

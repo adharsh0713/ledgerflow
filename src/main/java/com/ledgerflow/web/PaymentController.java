@@ -103,7 +103,7 @@ public class PaymentController {
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/{id}/authorize")
     public ResponseEntity<PaymentResponse> authorize(@PathVariable UUID id,
-            @RequestBody(required = false) PaymentActionRequest req,
+            @Valid @RequestBody(required = false) PaymentActionRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         return respond(run(() -> paymentService.authorize(id, req, idempotencyKey), idempotencyKey));
     }
@@ -111,7 +111,7 @@ public class PaymentController {
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/{id}/capture")
     public ResponseEntity<PaymentResponse> capture(@PathVariable UUID id,
-            @RequestBody(required = false) PaymentActionRequest req,
+            @Valid @RequestBody(required = false) PaymentActionRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         return respond(run(() -> paymentService.capture(id, req, idempotencyKey), idempotencyKey));
     }
@@ -126,7 +126,7 @@ public class PaymentController {
     @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/{id}/refund")
     public ResponseEntity<PaymentResponse> refund(@PathVariable UUID id,
-            @RequestBody(required = false) PaymentActionRequest req,
+            @Valid @RequestBody(required = false) PaymentActionRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         return respond(run(() -> paymentService.refund(id, req, idempotencyKey), idempotencyKey));
     }

@@ -18,6 +18,19 @@ A CSV statement file with header:
    the same file returns the original import (`replayed: true`) with no
    new rows, matches or exceptions.
 4. The original imported rows are preserved exactly as imported.
+   **Formula references are stored verbatim (Phase 5 rule).** A
+   `payment_ref` such as `=2+5` or `@SUM(A1:A2)` is stored as the
+   string it is, because matching is by exact string equality and
+   rewriting the ref would break the match. The values are inert as
+   strings: they are never evaluated, never passed to a spreadsheet
+   engine, and Phase 4 edge-case CSVs prove formula refs match 0
+   rows (9 exceptions, all UNMATCHED_EXTERNAL). The protection
+   happens at **export**: any CSV we produce (audit export, and any
+   future export) routes every cell through `CsvSanitizer`, which
+   prefixes `'` to cells starting (after leading spaces/tabs) with
+   `= + - @ | %` or with tab/CR, and RFC 4180-quotes cells
+   containing comma/quote/newline. Never export a raw value that
+   came from a statement or an audit row without sanitising it.
 5. **Streaming, batched import (Phase 3).** The file is parsed line by
    line from the upload stream (`BufferedReader`; the whole file is
    never held in heap) while the SHA-256 is computed in the same pass.

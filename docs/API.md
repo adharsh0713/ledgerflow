@@ -178,18 +178,36 @@ GET /api/v1/reconciliation/imports/{id}              # any role
 GET /api/v1/reconciliation/exceptions?status=OPEN&page=0&size=20
 POST /api/v1/reconciliation/exceptions/{id}/resolve  # OPERATOR only (auditor is read-only)
 {"resolutionNotes":"...","assignedTo":"operator"}    # -> status RESOLVED
+
+# Upload gates (Phase 5): file must have a .csv extension and a
+# content type of text/csv, application/csv, text/plain,
+# application/vnd.ms-excel or application/octet-stream (missing
+# content type accepted); otherwise 415 UNSUPPORTED_MEDIA_TYPE.
+# Over 20 MB -> 413 UPLOAD_TOO_LARGE.
+```
+
+## Audit (Phase 5)
+```bash
+GET /api/v1/admin/tenants/{tenantId}/audit-events?page=0&size=20  # AUDIT_READ (auditor), paginated, newest first
+GET /api/v1/admin/tenants/{tenantId}/audit-events.csv             # AUDIT_EXPORT (auditor), newest 1,000 rows,
+                                                                  # Content-Disposition: attachment, every cell
+                                                                  # formula-sanitised (see docs/SECURITY.md)
+# Read-only: neither endpoint can mutate the append-only audit log.
 ```
 
 ## Status codes
 201 created, 200 ok, 202 accepted (refund awaiting approval),
 400 validation / no eligible payments / malformed
 statement / invalid timeline cursor, 401 unauthenticated, 403 wrong role,
-404 not found, 409 conflict (invalid transition, duplicate idempotency
+404 not found (including unmatched `/api/v1/**` paths — fixed in
+Phase 5; they previously fell into the catch-all 500), 409 conflict (invalid transition, duplicate idempotency
 key with a different body, duplicate settlement, refund after settlement,
 idempotency key in progress, second successful payout, payout on a
-FAILED batch, live import already in progress), 422 simulated processor
+FAILED batch, live import already in progress), 413 upload too large,
+415 unsupported media type, 422 simulated processor
 failure, 429 rate limited (`RATE_LIMITED`, `Retry-After` header),
-503 pool exhausted (`POOL_EXHAUSTED` — degraded mode, retry later).
+500 generic server error (body carries a correlationId only, never
+the exception message), 503 pool exhausted (`POOL_EXHAUSTED` — degraded mode, retry later).
 
 ## Retry taxonomy (summary)
 

@@ -12,8 +12,10 @@ import com.ledgerflow.repository.PaymentRepository;
 import com.ledgerflow.repository.ReconciliationExceptionRepository;
 import com.ledgerflow.repository.TenantRepository;
 import com.ledgerflow.security.AuthorizationService;
+import com.ledgerflow.security.CsvSanitizer;
 import com.ledgerflow.security.Permissions;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -76,6 +78,41 @@ public class ReportingService {
             a.getEntityId(), a.getOutcome(), a.getReasonCode(), a.getDetails(),
             a.getCreatedAt())).getContent(),
             page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
+    }
+
+    /**
+     * Audit-log CSV export (Phase 5). The {@code AUDIT_EXPORT} permission
+     * existed in the matrix with no endpoint behind it; this is that
+     * endpoint, tenant-scoped and read-only like the JSON read path.
+     * Capped at {@value #MAX_AUDIT_EXPORT_ROWS} rows (newest first) so
+     * an export can never stream the whole table. Every cell goes
+     * through {@link CsvSanitizer}: audit details carry operator- and
+     * user-supplied text (identifiers, filenames, notes), and a value
+     * starting with {@code =}, {@code +}, {@code -} or {@code @} would
+     * otherwise become a live formula when the CSV is opened in a
+     * spreadsheet (formula injection). The stored audit rows are never
+     * modified by an export.
+     */
+    public static final int MAX_AUDIT_EXPORT_ROWS = 1000;
+
+    @Transactional(readOnly = true)
+    public String exportAuditCsv(UUID tenantId, String action) {
+        authz.requirePermission(tenantId, Permissions.AUDIT_EXPORT);
+        Pageable page = PageRequest.of(0, MAX_AUDIT_EXPORT_ROWS);
+        Page<com.ledgerflow.domain.AuditLog> rows = action == null
+            ? auditLogRepository.findByTenantIdOrderByCreatedAtDesc(tenantId, page)
+            : auditLogRepository.findByTenantIdAndActionOrderByCreatedAtDesc(tenantId, action, page);
+        StringBuilder out = new StringBuilder();
+        out.append(CsvSanitizer.toCsvRow("created_at", "actor", "actor_type", "action",
+            "entity_type", "entity_id", "outcome", "reason_code", "details")).append('\n');
+        for (com.ledgerflow.domain.AuditLog a : rows) {
+            out.append(CsvSanitizer.toCsvRow(
+                a.getCreatedAt() == null ? "" : a.getCreatedAt().toString(),
+                a.getActor(), a.getActorType(), a.getAction(), a.getEntityType(),
+                a.getEntityId(), a.getOutcome(), a.getReasonCode(), a.getDetails()))
+                .append('\n');
+        }
+        return out.toString();
     }
 
     @Transactional(readOnly = true)

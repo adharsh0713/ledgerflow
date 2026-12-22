@@ -18,8 +18,12 @@ import java.util.UUID;
 
 /**
  * A balanced journal entry. Immutable once posted: there is no update
- * endpoint and no service mutates a posted entry. Corrections are made
- * only with a reversing / compensating entry (see LedgerService).
+ * endpoint and no service mutates a posted entry, and since Phase 5
+ * the database enforces it too (V8 trigger
+ * {@code trg_journal_entries_immutable} on this table and
+ * {@code trg_journal_entry_lines_immutable} on the lines — any UPDATE
+ * or DELETE raises). Corrections are made only with a reversing /
+ * compensating entry (see LedgerService).
  */
 @Entity
 @Table(name = "journal_entries",

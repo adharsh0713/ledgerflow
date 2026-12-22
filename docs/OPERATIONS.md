@@ -54,3 +54,19 @@ bash demo/demo.sh        # end-to-end demo
 - Schema changes go through new Flyway migrations (V4, V5, ...), never
   by editing V1–V3. Test `mvn flyway:migrate` from scratch and from the
   previous version before deploying.
+- **V8 deploy precondition (Phase 5).** Before deploying the V8
+  migration, confirm no live payment exceeds 10,000,000,000 paise
+  (Rs 10 crore) — the migration aborts loudly if one does (the
+  check is per-tenant, RLS-aware). Live payments are small, but
+  confirm, don't assume. The immutability trigger imposes no
+  constraint on existing rows, so no live-data check is needed for
+  it. The trigger was verified with psql on the scratch DB; the
+  `LedgerImmutabilityIntegrationTest` is authored-not-executed
+  (no Docker in the development environment).
+- **Dependency re-scan (Phase 5).** Run
+  `bash scripts/scan-dependencies.sh` on every dependency change and
+  at least monthly. It regenerates the SBOM
+  (`sbom/ledgerflow-1.0.0.cdx.json`) and re-queries OSV. New
+  findings go in `docs/SECURITY_SCAN_EXCEPTIONS.md` with finding
+  ID, exploitability, compensating control, owner and expiry —
+  never silently suppressed. See `docs/SUPPLY_CHAIN.md`.

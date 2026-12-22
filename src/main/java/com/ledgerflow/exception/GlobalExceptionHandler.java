@@ -1,6 +1,9 @@
 package com.ledgerflow.exception;
 
 import jakarta.persistence.OptimisticLockException;
+import com.ledgerflow.security.LogRedactor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -11,6 +14,10 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import com.ledgerflow.service.AuditService;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -29,6 +36,8 @@ import java.util.stream.Collectors;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     private final AuditService auditService;
 
@@ -125,6 +134,39 @@ public class GlobalExceptionHandler {
             "Method not allowed: '" + ex.getMethod() + "' is not supported for this endpoint", req);
     }
 
+    /**
+     * Phase 5: an unmatched path is a 404, not a 500. Before this fix an
+     * unmatched {@code /api/v1/**} path (e.g. {@code /api/v1/fixtures},
+     * {@code /api/v1/does-not-exist}) fell into the catch-all and came
+     * back 500 with the generic body (found during Phase 4 live
+     * verification), which is indistinguishable from a retryable server
+     * error. Spring raises NoResourceFoundException (Spring 6.1+) or
+     * NoHandlerFoundException for an unmapped path; both map here.
+     */
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<Map<String, Object>> handleNoResource(Exception ex, WebRequest req) {
+        return body(HttpStatus.NOT_FOUND, "Not found: no such endpoint", req);
+    }
+
+    /**
+     * Phase 5: an upload over the 20 MB multipart limit (application.yml)
+     * is a 413, not a 500. A malformed multipart request is a 400.
+     * Neither response includes the framework's message, which can
+     * contain the field name, size limits and internal paths.
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, Object>> handleOversizeUpload(
+            MaxUploadSizeExceededException ex, WebRequest req) {
+        return body(HttpStatus.PAYLOAD_TOO_LARGE,
+            "Upload too large: the maximum statement file size is 20 MB", "UPLOAD_TOO_LARGE", req);
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<Map<String, Object>> handleMultipart(
+            MultipartException ex, WebRequest req) {
+        return body(HttpStatus.BAD_REQUEST, "Malformed multipart request", req);
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<Map<String, Object>> handleDenied(AccessDeniedException ex, WebRequest req) {
         auditService.logDenied("ACCESS_DENIED", "HttpRequest",
@@ -133,11 +175,24 @@ public class GlobalExceptionHandler {
         return body(HttpStatus.FORBIDDEN, "Forbidden: this role may not perform this operation", req);
     }
 
-    /** Catch-all. The message is generic on purpose: the exception's own message is never returned. */
+    /**
+     * Catch-all. The message is generic on purpose: the exception's own
+     * message is never returned. The failure IS logged server-side (the
+     * handler previously logged nothing), but only through
+     * {@link LogRedactor}: the exception message can contain SQL text,
+     * a credential, or a user-supplied value, so it is redacted and
+     * flattened to one line before it reaches the log. The log line
+     * carries the same correlationId as the response, so an operator can
+     * join a client report to the server-side detail.
+     */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleOther(Exception ex, WebRequest req) {
+        String correlationId = UUID.randomUUID().toString();
+        log.warn("Unhandled error correlationId={} type={} message={}",
+            correlationId, ex.getClass().getSimpleName(),
+            LogRedactor.redact(String.valueOf(ex.getMessage())));
         return body(HttpStatus.INTERNAL_SERVER_ERROR,
-            "An unexpected error occurred. Please try again later.", req);
+            "An unexpected error occurred. Please try again later.", null, correlationId, req);
     }
 
     private ResponseEntity<Map<String, Object>> body(HttpStatus status, String message, WebRequest req) {
@@ -146,7 +201,11 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<Map<String, Object>> body(HttpStatus status, String message,
                                                      String code, WebRequest req) {
-        String correlationId = UUID.randomUUID().toString();
+        return body(status, message, code, UUID.randomUUID().toString(), req);
+    }
+
+    private ResponseEntity<Map<String, Object>> body(HttpStatus status, String message,
+                                                     String code, String correlationId, WebRequest req) {
         Map<String, Object> b = new LinkedHashMap<>();
         b.put("timestamp", Instant.now().toString());
         b.put("status", status.value());

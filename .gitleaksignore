@@ -1,0 +1,12 @@
+# Accepted gitleaks findings (Phase 5, 2026-12-06).
+# Each line is a fingerprint: <file>:<rule>:<line>.
+# These are the committed demo credential `operator:operator` in demo
+# scripts — the seeded demo user, documented as demo-only in
+# docs/SECURITY.md. The credential itself is live on the deployment
+# and MUST be rotated; this ignore only stops the scanner repeating
+# the same finding. See docs/SECURITY_SCAN_EXCEPTIONS.md EX-2.
+# Expiry: 2026-12-20. If the credential is rotated by then, delete
+# this file. If not, the live demo users are removed instead.
+data/fixtures/reconciliation-edge-cases/README.md:curl-auth-user:54
+demo/demo.sh:curl-auth-user:78
+demo/fixture-walkthrough.sh:curl-auth-user:85

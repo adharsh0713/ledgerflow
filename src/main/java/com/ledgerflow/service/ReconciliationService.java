@@ -386,7 +386,7 @@ public class ReconciliationService {
         StatementImport done = importRepository.findByTenantIdAndId(tenantId, importId).orElseThrow();
         log.info("IMPORT_METRICS import={} file={} rows={} parseMs={} stageMs={} matchMs={} "
                 + "matched={} exceptions={} suppressed={} peakHeapMb={} totalMs={}",
-            importId, fileName, rows.size(), parseMs, stageMs[0], matchMs[0],
+            importId, com.ledgerflow.security.LogRedactor.redact(fileName), rows.size(), parseMs, stageMs[0], matchMs[0],
             done.getMatchedCount(), done.getExceptionCount(), done.getSuppressedExceptionCount(),
             peakHeapBytes[0] / 1_000_000, totalMs);
         return toResponse(done, false);

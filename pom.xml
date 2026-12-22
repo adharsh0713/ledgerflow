@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.3.5</version>
+        <version>3.3.13</version>
         <relativePath/>
     </parent>
 
@@ -21,6 +21,19 @@
     <properties>
         <java.version>17</java.version>
         <testcontainers.version>1.21.4</testcontainers.version>
+        <!--
+            Phase 5: pinned overrides on top of Boot 3.3.13's managed
+            versions, each closing OSV findings (see docs/SUPPLY_CHAIN.md
+            for the triage). postgresql 42.7.12 fixes all three pgjdbc
+            advisories (42.7.7, the Boot-managed version, fixes only one).
+            logback 1.5.34 fixes all six logback-core advisories; log4j2
+            2.25.5 fixes the log4j-api MapMessage advisory. These property
+            names are the ones spring-boot-dependencies uses, so the
+            override applies everywhere the managed version would.
+        -->
+        <postgresql.version>42.7.12</postgresql.version>
+        <logback.version>1.5.34</logback.version>
+        <log4j2.version>2.25.5</log4j2.version>
     </properties>
 
     <dependencies>
@@ -84,6 +97,37 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!--
+            Phase 5: explicit test-scope pins closing OSV findings that
+            Boot 3.3.13 still manages at vulnerable versions. Direct
+            dependencies win over transitive ones (nearest definition),
+            so these replace the versions from spring-boot-starter-test /
+            testcontainers. See docs/SUPPLY_CHAIN.md for the triage.
+        -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>1.26.0</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-lang3</artifactId>
+            <version>3.18.0</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <version>3.27.7</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.xmlunit</groupId>
+            <artifactId>xmlunit-core</artifactId>
+            <version>2.10.0</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

@@ -74,9 +74,31 @@ UTC; they keep `cutoffTimezone: UTC` and
 `SettlementCutoff` is the single implementation of the rule, and
 `SettlementCutoffTest` asserts the 2026-12-03 boundary instant.
 
+## Amount bound (Phase 5)
+
+Maximum single payment: **10,000,000,000 paise = Rs 10,00,00,000
+(Rs 10 crore)**. Enforced in three places: `Money.checkAmount()`
+(called by `Money.feeFor`, so the fee arithmetic can never overflow
+— at the bound, `amount * 2` is 2×10^10, far below `Long.MAX_VALUE`),
+DTO `@Max` on create/authorize/capture/refund, and the V8
+`chk_payment_amount_max` CHECK constraint. Boundary tests:
+`MoneyTest` asserts the fee at exactly the bound (fee 200,000,000 /
+net 9,800,000,000) and that `Long.MAX_VALUE` is rejected; the V8
+migration itself aborts loudly if any existing payment exceeds the
+bound (verified with psql: 10,000,000,001 rejected,
+10,000,000,000 accepted).
+
+Why Rs 10 crore: far above any plausible single merchant payment in
+this simulated processor (the demo's largest payment is ₹1,000),
+and far below any overflow risk. It is a policy choice for a demo,
+not a regulatory limit — a real deployment must re-derive it from
+its own payment profile and settlement rules before going live.
+
 ## Core invariant
 For every journal entry and currency: **Σ Debits = Σ Credits**.
 Enforced three ways: `LedgerService` refuses to post an unbalanced entry,
 the DB check constraints forbid negative/both-sided lines, and
 `LedgerService.findUnbalancedEntryRefs()` can verify the whole ledger
-with one query (used in integration tests).
+with one query (used in integration tests). **Fourth (Phase 5):**
+the V8 trigger makes posted entries immutable at the database level,
+so a balanced entry cannot later be edited into an unbalanced one.

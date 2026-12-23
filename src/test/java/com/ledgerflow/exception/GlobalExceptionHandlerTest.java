@@ -106,7 +106,7 @@ class GlobalExceptionHandlerTest {
         // /api/v1/** path came back 500 with the generic body. Red-green:
         // this failed on the old code (the catch-all returned 500).
         ResponseEntity<Map<String, Object>> res = handler.handleNoResource(
-            new NoResourceFoundException(org.springframework.http.HttpMethod.GET, "/api/v1/does-not-exist"),
+            new NoResourceFoundException(org.springframework.http.HttpMethod.GET, "No static resource", "/api/v1/does-not-exist"),
             request());
         assertEquals(HttpStatus.NOT_FOUND, res.getStatusCode());
         assertEquals(404, res.getBody().get("status"));
@@ -187,7 +187,7 @@ class GlobalExceptionHandlerTest {
         Object id = res.getBody().get("correlationId");
         assertNotNull(id, "error body must carry a correlationId");
         assertFalse(id.toString().isBlank());
-        assertTrue(res.getHeaders().containsKey("X-Correlation-Id"),
+        assertTrue(res.getHeaders().containsHeader("X-Correlation-Id"),
             "X-Correlation-Id response header must be present");
         assertEquals(id.toString(), res.getHeaders().getFirst("X-Correlation-Id"),
             "header and body correlation ids must match");

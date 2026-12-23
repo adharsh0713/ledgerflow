@@ -1,7 +1,7 @@
 package com.ledgerflow.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.ledgerflow.domain.OutboxEvent;
 import com.ledgerflow.repository.OutboxEventRepository;
 import com.ledgerflow.security.TenantContextHolder;
@@ -42,7 +42,7 @@ public class OutboxService {
         event.setAggregateId(aggregateId);
         try {
             event.setPayload(objectMapper.writeValueAsString(payload));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Cannot serialise outbox payload", e);
         }
         event.setStatus("PENDING");

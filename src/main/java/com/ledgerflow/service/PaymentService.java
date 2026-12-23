@@ -1,7 +1,7 @@
 package com.ledgerflow.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.ledgerflow.domain.AttemptStatus;
 import com.ledgerflow.domain.AttemptType;
 import com.ledgerflow.domain.Money;
@@ -575,7 +575,7 @@ public class PaymentService {
     public String toJson(PaymentResponse response) {
         try {
             return objectMapper.writeValueAsString(response);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }

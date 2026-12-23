@@ -95,13 +95,13 @@
   `LedgerImmutabilityIntegrationTest.java` (Phase 5) needs Docker;
   compile-checked only. The V8 trigger itself was verified with psql
   on the scratch DB instead (see `docs/FIX_PROGRAM_PROGRESS.md`).
-- **Dependency findings remaining (Phase 5).** 71 OSV records still
-  affect the pinned platform versions (Jackson 2.17.3, Tomcat
-  10.1.42, Spring Framework 6.1.21, Spring Security 6.3.10,
-  Micrometer 1.13.15, Spring Data Commons 3.3.13, Spring Boot
-  3.3.13). All are triaged in `docs/SECURITY_SCAN_EXCEPTIONS.md`
-  EX-1 with compensating controls; the fix is a minor-line upgrade
-  (Boot 3.4.x / Jackson 2.18.x), not a patch.
+- **Dependency findings (updated 2026-12-23).** The 71 OSV records
+  that affected the Boot 3.3.13 platform (Phase 5, triaged in
+  `docs/SECURITY_SCAN_EXCEPTIONS.md` EX-1) are closed by the Spring
+  Boot 4.2.1 upgrade: the re-scan over all 146 resolved components
+  returns 0 OSV records for the pinned versions. That is a scan
+  result at a point in time, not a guarantee; the monthly re-scan
+  cadence in `docs/SUPPLY_CHAIN.md` still applies.
 - **Demo credentials are live on the deployment (Phase 5).**
   `operator:operator` (and `auditor/auditor`, `merchant/merchant`)
   are the seeded demo users and were found committed in git history

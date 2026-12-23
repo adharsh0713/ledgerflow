@@ -8,7 +8,13 @@ Owner: the LedgerFlow maintainer (Adharsh Baswaraj). Expiry is the
 next scheduled re-scan / next patch window, whichever is sooner;
 expired entries are re-scanned, not auto-renewed.
 
-## EX-1 — Remaining OSV findings after the Boot 3.3.13 upgrade (71 records)
+## EX-1 — Remaining OSV findings after the Boot 3.3.13 upgrade (71 records) — CLOSED 2026-12-23
+
+Closed by the Spring Boot 4.2.1 upgrade: the 2026-12-23 re-scan
+over all 146 resolved components returns 0 OSV records for the
+pinned versions (see `docs/SUPPLY_CHAIN.md`). The record below is
+kept as the Phase 5 triage history; it no longer describes the
+current platform.
 
 - **Finding IDs (OSV/GHSA):** Jackson core 2.17.3 — GHSA-72hv-8253-57qq,
   GHSA-7hhh-6rmp-j9qf, GHSA-p6pp-m3f8-5c89, GHSA-r7wm-3cxj-wff9;

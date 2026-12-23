@@ -4,7 +4,7 @@
   "serialNumber": "urn:uuid:ledgerflow-1.0.0",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-06T21:02:55.470430Z",
+    "timestamp": "2026-12-23T16:33:35.577061Z",
     "tools": [
       {
         "vendor": "LedgerFlow",
@@ -28,12 +28,12 @@
   "components": [
     {
       "type": "library",
-      "bom-ref": "pkg:maven/ch.qos.logback/logback-classic@1.5.34",
+      "bom-ref": "pkg:maven/ch.qos.logback/logback-classic@1.6.8",
       "group": "ch.qos.logback",
       "name": "logback-classic",
-      "version": "1.5.34",
+      "version": "1.6.8",
       "scope": "required",
-      "purl": "pkg:maven/ch.qos.logback/logback-classic@1.5.34",
+      "purl": "pkg:maven/ch.qos.logback/logback-classic@1.6.8",
       "licenses": [],
       "properties": [
         {
@@ -44,12 +44,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/ch.qos.logback/logback-core@1.5.34",
+      "bom-ref": "pkg:maven/ch.qos.logback/logback-core@1.6.8",
       "group": "ch.qos.logback",
       "name": "logback-core",
-      "version": "1.5.34",
+      "version": "1.6.8",
       "scope": "required",
-      "purl": "pkg:maven/ch.qos.logback/logback-core@1.5.34",
+      "purl": "pkg:maven/ch.qos.logback/logback-core@1.6.8",
       "licenses": [],
       "properties": [
         {
@@ -60,12 +60,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/com.fasterxml.jackson.core/jackson-annotations@2.17.3",
+      "bom-ref": "pkg:maven/com.fasterxml.jackson.core/jackson-annotations@2.21",
       "group": "com.fasterxml.jackson.core",
       "name": "jackson-annotations",
-      "version": "2.17.3",
+      "version": "2.21",
       "scope": "required",
-      "purl": "pkg:maven/com.fasterxml.jackson.core/jackson-annotations@2.17.3",
+      "purl": "pkg:maven/com.fasterxml.jackson.core/jackson-annotations@2.21",
       "licenses": [
         {
           "license": {
@@ -82,126 +82,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.17.3",
-      "group": "com.fasterxml.jackson.core",
-      "name": "jackson-core",
-      "version": "2.17.3",
-      "scope": "required",
-      "purl": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.17.3",
-      "licenses": [
-        {
-          "license": {
-            "name": "The Apache Software License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.17.3",
-      "group": "com.fasterxml.jackson.core",
-      "name": "jackson-databind",
-      "version": "2.17.3",
-      "scope": "required",
-      "purl": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.17.3",
-      "licenses": [
-        {
-          "license": {
-            "name": "The Apache Software License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/com.fasterxml.jackson.dataformat/jackson-dataformat-toml@2.17.3",
-      "group": "com.fasterxml.jackson.dataformat",
-      "name": "jackson-dataformat-toml",
-      "version": "2.17.3",
-      "scope": "required",
-      "purl": "pkg:maven/com.fasterxml.jackson.dataformat/jackson-dataformat-toml@2.17.3",
-      "licenses": [
-        {
-          "license": {
-            "name": "The Apache Software License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jdk8@2.17.3",
-      "group": "com.fasterxml.jackson.datatype",
-      "name": "jackson-datatype-jdk8",
-      "version": "2.17.3",
-      "scope": "required",
-      "purl": "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jdk8@2.17.3",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jsr310@2.17.3",
-      "group": "com.fasterxml.jackson.datatype",
-      "name": "jackson-datatype-jsr310",
-      "version": "2.17.3",
-      "scope": "required",
-      "purl": "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jsr310@2.17.3",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/com.fasterxml.jackson.module/jackson-module-parameter-names@2.17.3",
-      "group": "com.fasterxml.jackson.module",
-      "name": "jackson-module-parameter-names",
-      "version": "2.17.3",
-      "scope": "required",
-      "purl": "pkg:maven/com.fasterxml.jackson.module/jackson-module-parameter-names@2.17.3",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/com.fasterxml/classmate@1.7.0",
+      "bom-ref": "pkg:maven/com.fasterxml/classmate@1.8.0",
       "group": "com.fasterxml",
       "name": "classmate",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "scope": "required",
-      "purl": "pkg:maven/com.fasterxml/classmate@1.7.0",
+      "purl": "pkg:maven/com.fasterxml/classmate@1.8.0",
       "licenses": [
         {
           "license": {
@@ -218,12 +104,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/com.github.docker-java/docker-java-api@3.4.2",
+      "bom-ref": "pkg:maven/com.github.docker-java/docker-java-api@3.7.1",
       "group": "com.github.docker-java",
       "name": "docker-java-api",
-      "version": "3.4.2",
+      "version": "3.7.1",
       "scope": "optional",
-      "purl": "pkg:maven/com.github.docker-java/docker-java-api@3.4.2",
+      "purl": "pkg:maven/com.github.docker-java/docker-java-api@3.7.1",
       "licenses": [],
       "properties": [
         {
@@ -234,12 +120,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/com.github.docker-java/docker-java-transport@3.4.2",
+      "bom-ref": "pkg:maven/com.github.docker-java/docker-java-transport@3.7.1",
       "group": "com.github.docker-java",
       "name": "docker-java-transport",
-      "version": "3.4.2",
+      "version": "3.7.1",
       "scope": "optional",
-      "purl": "pkg:maven/com.github.docker-java/docker-java-transport@3.4.2",
+      "purl": "pkg:maven/com.github.docker-java/docker-java-transport@3.7.1",
       "licenses": [],
       "properties": [
         {
@@ -250,12 +136,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/com.github.docker-java/docker-java-transport-zerodep@3.4.2",
+      "bom-ref": "pkg:maven/com.github.docker-java/docker-java-transport-zerodep@3.7.1",
       "group": "com.github.docker-java",
       "name": "docker-java-transport-zerodep",
-      "version": "3.4.2",
+      "version": "3.7.1",
       "scope": "optional",
-      "purl": "pkg:maven/com.github.docker-java/docker-java-transport-zerodep@3.4.2",
+      "purl": "pkg:maven/com.github.docker-java/docker-java-transport-zerodep@3.7.1",
       "licenses": [],
       "properties": [
         {
@@ -266,34 +152,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/com.google.code.gson/gson@2.10.1",
-      "group": "com.google.code.gson",
-      "name": "gson",
-      "version": "2.10.1",
-      "scope": "required",
-      "purl": "pkg:maven/com.google.code.gson/gson@2.10.1",
-      "licenses": [
-        {
-          "license": {
-            "name": "Apache-2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/com.jayway.jsonpath/json-path@2.9.0",
+      "bom-ref": "pkg:maven/com.jayway.jsonpath/json-path@3.0.0",
       "group": "com.jayway.jsonpath",
       "name": "json-path",
-      "version": "2.9.0",
+      "version": "3.0.0",
       "scope": "optional",
-      "purl": "pkg:maven/com.jayway.jsonpath/json-path@2.9.0",
+      "purl": "pkg:maven/com.jayway.jsonpath/json-path@3.0.0",
       "licenses": [
         {
           "license": {
@@ -348,12 +212,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/com.zaxxer/HikariCP@5.1.0",
+      "bom-ref": "pkg:maven/com.zaxxer/HikariCP@7.1.0",
       "group": "com.zaxxer",
       "name": "HikariCP",
-      "version": "5.1.0",
+      "version": "7.1.0",
       "scope": "required",
-      "purl": "pkg:maven/com.zaxxer/HikariCP@5.1.0",
+      "purl": "pkg:maven/com.zaxxer/HikariCP@7.1.0",
       "licenses": [
         {
           "license": {
@@ -370,12 +234,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/commons-io/commons-io@2.15.1",
-      "group": "commons-io",
-      "name": "commons-io",
-      "version": "2.15.1",
+      "bom-ref": "pkg:maven/commons-codec/commons-codec@1.22.1",
+      "group": "commons-codec",
+      "name": "commons-codec",
+      "version": "1.22.1",
       "scope": "optional",
-      "purl": "pkg:maven/commons-io/commons-io@2.15.1",
+      "purl": "pkg:maven/commons-codec/commons-codec@1.22.1",
       "licenses": [],
       "properties": [
         {
@@ -386,116 +250,132 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/io.micrometer/micrometer-commons@1.13.15",
-      "group": "io.micrometer",
-      "name": "micrometer-commons",
-      "version": "1.13.15",
-      "scope": "required",
-      "purl": "pkg:maven/io.micrometer/micrometer-commons@1.13.15",
-      "licenses": [
-        {
-          "license": {
-            "name": "The Apache Software License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/io.micrometer/micrometer-core@1.13.15",
-      "group": "io.micrometer",
-      "name": "micrometer-core",
-      "version": "1.13.15",
-      "scope": "required",
-      "purl": "pkg:maven/io.micrometer/micrometer-core@1.13.15",
-      "licenses": [
-        {
-          "license": {
-            "name": "The Apache Software License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/io.micrometer/micrometer-jakarta9@1.13.15",
-      "group": "io.micrometer",
-      "name": "micrometer-jakarta9",
-      "version": "1.13.15",
-      "scope": "required",
-      "purl": "pkg:maven/io.micrometer/micrometer-jakarta9@1.13.15",
-      "licenses": [
-        {
-          "license": {
-            "name": "The Apache Software License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/io.micrometer/micrometer-observation@1.13.15",
-      "group": "io.micrometer",
-      "name": "micrometer-observation",
-      "version": "1.13.15",
-      "scope": "required",
-      "purl": "pkg:maven/io.micrometer/micrometer-observation@1.13.15",
-      "licenses": [
-        {
-          "license": {
-            "name": "The Apache Software License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/io.smallrye/jandex@3.1.2",
-      "group": "io.smallrye",
-      "name": "jandex",
-      "version": "3.1.2",
-      "scope": "required",
-      "purl": "pkg:maven/io.smallrye/jandex@3.1.2",
+      "bom-ref": "pkg:maven/commons-io/commons-io@2.20.0",
+      "group": "commons-io",
+      "name": "commons-io",
+      "version": "2.20.0",
+      "scope": "optional",
+      "purl": "pkg:maven/commons-io/commons-io@2.20.0",
       "licenses": [],
       "properties": [
         {
           "name": "maven:scope",
-          "value": "runtime"
+          "value": "test"
         }
       ]
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/jakarta.activation/jakarta.activation-api@2.1.3",
+      "bom-ref": "pkg:maven/commons-logging/commons-logging@1.4.0",
+      "group": "commons-logging",
+      "name": "commons-logging",
+      "version": "1.4.0",
+      "scope": "required",
+      "purl": "pkg:maven/commons-logging/commons-logging@1.4.0",
+      "licenses": [],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/io.micrometer/micrometer-commons@1.18.1",
+      "group": "io.micrometer",
+      "name": "micrometer-commons",
+      "version": "1.18.1",
+      "scope": "required",
+      "purl": "pkg:maven/io.micrometer/micrometer-commons@1.18.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "The Apache Software License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/io.micrometer/micrometer-core@1.18.1",
+      "group": "io.micrometer",
+      "name": "micrometer-core",
+      "version": "1.18.1",
+      "scope": "required",
+      "purl": "pkg:maven/io.micrometer/micrometer-core@1.18.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "The Apache Software License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/io.micrometer/micrometer-jakarta9@1.18.1",
+      "group": "io.micrometer",
+      "name": "micrometer-jakarta9",
+      "version": "1.18.1",
+      "scope": "required",
+      "purl": "pkg:maven/io.micrometer/micrometer-jakarta9@1.18.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "The Apache Software License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/io.micrometer/micrometer-observation@1.18.1",
+      "group": "io.micrometer",
+      "name": "micrometer-observation",
+      "version": "1.18.1",
+      "scope": "required",
+      "purl": "pkg:maven/io.micrometer/micrometer-observation@1.18.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "The Apache Software License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/jakarta.activation/jakarta.activation-api@2.1.4",
       "group": "jakarta.activation",
       "name": "jakarta.activation-api",
-      "version": "2.1.3",
+      "version": "2.1.4",
       "scope": "required",
-      "purl": "pkg:maven/jakarta.activation/jakarta.activation-api@2.1.3",
+      "purl": "pkg:maven/jakarta.activation/jakarta.activation-api@2.1.4",
       "licenses": [
         {
           "license": {
@@ -512,12 +392,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/jakarta.annotation/jakarta.annotation-api@2.1.1",
+      "bom-ref": "pkg:maven/jakarta.annotation/jakarta.annotation-api@3.0.0",
       "group": "jakarta.annotation",
       "name": "jakarta.annotation-api",
-      "version": "2.1.1",
+      "version": "3.0.0",
       "scope": "required",
-      "purl": "pkg:maven/jakarta.annotation/jakarta.annotation-api@2.1.1",
+      "purl": "pkg:maven/jakarta.annotation/jakarta.annotation-api@3.0.0",
       "licenses": [
         {
           "license": {
@@ -561,12 +441,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/jakarta.persistence/jakarta.persistence-api@3.1.0",
+      "bom-ref": "pkg:maven/jakarta.persistence/jakarta.persistence-api@3.2.0",
       "group": "jakarta.persistence",
       "name": "jakarta.persistence-api",
-      "version": "3.1.0",
+      "version": "3.2.0",
       "scope": "required",
-      "purl": "pkg:maven/jakarta.persistence/jakarta.persistence-api@3.1.0",
+      "purl": "pkg:maven/jakarta.persistence/jakarta.persistence-api@3.2.0",
       "licenses": [
         {
           "license": {
@@ -615,12 +495,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/jakarta.validation/jakarta.validation-api@3.0.2",
+      "bom-ref": "pkg:maven/jakarta.validation/jakarta.validation-api@3.1.1",
       "group": "jakarta.validation",
       "name": "jakarta.validation-api",
-      "version": "3.0.2",
+      "version": "3.1.1",
       "scope": "required",
-      "purl": "pkg:maven/jakarta.validation/jakarta.validation-api@3.0.2",
+      "purl": "pkg:maven/jakarta.validation/jakarta.validation-api@3.1.1",
       "licenses": [
         {
           "license": {
@@ -637,12 +517,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@4.0.2",
+      "bom-ref": "pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@4.0.5",
       "group": "jakarta.xml.bind",
       "name": "jakarta.xml.bind-api",
-      "version": "4.0.2",
+      "version": "4.0.5",
       "scope": "required",
-      "purl": "pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@4.0.2",
+      "purl": "pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@4.0.5",
       "licenses": [],
       "properties": [
         {
@@ -653,34 +533,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/junit/junit@4.13.2",
-      "group": "junit",
-      "name": "junit",
-      "version": "4.13.2",
-      "scope": "optional",
-      "purl": "pkg:maven/junit/junit@4.13.2",
-      "licenses": [
-        {
-          "license": {
-            "name": "Eclipse Public License 1.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "test"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/net.bytebuddy/byte-buddy@1.14.19",
+      "bom-ref": "pkg:maven/net.bytebuddy/byte-buddy@1.18.17",
       "group": "net.bytebuddy",
       "name": "byte-buddy",
-      "version": "1.14.19",
+      "version": "1.18.17",
       "scope": "required",
-      "purl": "pkg:maven/net.bytebuddy/byte-buddy@1.14.19",
+      "purl": "pkg:maven/net.bytebuddy/byte-buddy@1.18.17",
       "licenses": [],
       "properties": [
         {
@@ -691,12 +549,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/net.bytebuddy/byte-buddy-agent@1.14.19",
+      "bom-ref": "pkg:maven/net.bytebuddy/byte-buddy-agent@1.18.17",
       "group": "net.bytebuddy",
       "name": "byte-buddy-agent",
-      "version": "1.14.19",
+      "version": "1.18.17",
       "scope": "optional",
-      "purl": "pkg:maven/net.bytebuddy/byte-buddy-agent@1.14.19",
+      "purl": "pkg:maven/net.bytebuddy/byte-buddy-agent@1.18.17",
       "licenses": [],
       "properties": [
         {
@@ -707,12 +565,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/net.java.dev.jna/jna@5.13.0",
+      "bom-ref": "pkg:maven/net.java.dev.jna/jna@5.18.1",
       "group": "net.java.dev.jna",
       "name": "jna",
-      "version": "5.13.0",
+      "version": "5.18.1",
       "scope": "optional",
-      "purl": "pkg:maven/net.java.dev.jna/jna@5.13.0",
+      "purl": "pkg:maven/net.java.dev.jna/jna@5.18.1",
       "licenses": [
         {
           "license": {
@@ -734,12 +592,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/net.minidev/accessors-smart@2.5.2",
+      "bom-ref": "pkg:maven/net.minidev/accessors-smart@2.6.1",
       "group": "net.minidev",
       "name": "accessors-smart",
-      "version": "2.5.2",
+      "version": "2.6.1",
       "scope": "optional",
-      "purl": "pkg:maven/net.minidev/accessors-smart@2.5.2",
+      "purl": "pkg:maven/net.minidev/accessors-smart@2.6.1",
       "licenses": [
         {
           "license": {
@@ -756,12 +614,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/net.minidev/json-smart@2.5.2",
+      "bom-ref": "pkg:maven/net.minidev/json-smart@2.6.1",
       "group": "net.minidev",
       "name": "json-smart",
-      "version": "2.5.2",
+      "version": "2.6.1",
       "scope": "optional",
-      "purl": "pkg:maven/net.minidev/json-smart@2.5.2",
+      "purl": "pkg:maven/net.minidev/json-smart@2.6.1",
       "licenses": [
         {
           "license": {
@@ -778,12 +636,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.antlr/antlr4-runtime@4.13.0",
+      "bom-ref": "pkg:maven/org.antlr/antlr4-runtime@4.13.2",
       "group": "org.antlr",
       "name": "antlr4-runtime",
-      "version": "4.13.0",
+      "version": "4.13.2",
       "scope": "required",
-      "purl": "pkg:maven/org.antlr/antlr4-runtime@4.13.0",
+      "purl": "pkg:maven/org.antlr/antlr4-runtime@4.13.2",
       "licenses": [],
       "properties": [
         {
@@ -794,12 +652,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.apache.commons/commons-compress@1.26.0",
+      "bom-ref": "pkg:maven/org.apache.commons/commons-compress@1.28.0",
       "group": "org.apache.commons",
       "name": "commons-compress",
-      "version": "1.26.0",
+      "version": "1.28.0",
       "scope": "optional",
-      "purl": "pkg:maven/org.apache.commons/commons-compress@1.26.0",
+      "purl": "pkg:maven/org.apache.commons/commons-compress@1.28.0",
       "licenses": [],
       "properties": [
         {
@@ -810,12 +668,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.apache.commons/commons-lang3@3.18.0",
+      "bom-ref": "pkg:maven/org.apache.commons/commons-lang3@3.21.0",
       "group": "org.apache.commons",
       "name": "commons-lang3",
-      "version": "3.18.0",
+      "version": "3.21.0",
       "scope": "optional",
-      "purl": "pkg:maven/org.apache.commons/commons-lang3@3.18.0",
+      "purl": "pkg:maven/org.apache.commons/commons-lang3@3.21.0",
       "licenses": [],
       "properties": [
         {
@@ -826,12 +684,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.apache.logging.log4j/log4j-api@2.25.5",
+      "bom-ref": "pkg:maven/org.apache.logging.log4j/log4j-api@2.26.1",
       "group": "org.apache.logging.log4j",
       "name": "log4j-api",
-      "version": "2.25.5",
+      "version": "2.26.1",
       "scope": "required",
-      "purl": "pkg:maven/org.apache.logging.log4j/log4j-api@2.25.5",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-api@2.26.1",
       "licenses": [
         {
           "license": {
@@ -848,12 +706,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.apache.logging.log4j/log4j-to-slf4j@2.25.5",
+      "bom-ref": "pkg:maven/org.apache.logging.log4j/log4j-to-slf4j@2.26.1",
       "group": "org.apache.logging.log4j",
       "name": "log4j-to-slf4j",
-      "version": "2.25.5",
+      "version": "2.26.1",
       "scope": "required",
-      "purl": "pkg:maven/org.apache.logging.log4j/log4j-to-slf4j@2.25.5",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-to-slf4j@2.26.1",
       "licenses": [
         {
           "license": {
@@ -870,12 +728,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.42",
+      "bom-ref": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@11.0.30",
       "group": "org.apache.tomcat.embed",
       "name": "tomcat-embed-core",
-      "version": "10.1.42",
+      "version": "11.0.30",
       "scope": "required",
-      "purl": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.42",
+      "purl": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@11.0.30",
       "licenses": [
         {
           "license": {
@@ -892,12 +750,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-el@10.1.42",
+      "bom-ref": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-el@11.0.30",
       "group": "org.apache.tomcat.embed",
       "name": "tomcat-embed-el",
-      "version": "10.1.42",
+      "version": "11.0.30",
       "scope": "required",
-      "purl": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-el@10.1.42",
+      "purl": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-el@11.0.30",
       "licenses": [
         {
           "license": {
@@ -914,12 +772,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@10.1.42",
+      "bom-ref": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@11.0.30",
       "group": "org.apache.tomcat.embed",
       "name": "tomcat-embed-websocket",
-      "version": "10.1.42",
+      "version": "11.0.30",
       "scope": "required",
-      "purl": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@10.1.42",
+      "purl": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@11.0.30",
       "licenses": [
         {
           "license": {
@@ -958,12 +816,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.aspectj/aspectjweaver@1.9.24",
+      "bom-ref": "pkg:maven/org.aspectj/aspectjweaver@1.9.27",
       "group": "org.aspectj",
       "name": "aspectjweaver",
-      "version": "1.9.24",
+      "version": "1.9.27",
       "scope": "required",
-      "purl": "pkg:maven/org.aspectj/aspectjweaver@1.9.24",
+      "purl": "pkg:maven/org.aspectj/aspectjweaver@1.9.27",
       "licenses": [
         {
           "license": {
@@ -1002,12 +860,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.awaitility/awaitility@4.2.2",
+      "bom-ref": "pkg:maven/org.awaitility/awaitility@4.3.0",
       "group": "org.awaitility",
       "name": "awaitility",
-      "version": "4.2.2",
+      "version": "4.3.0",
       "scope": "optional",
-      "purl": "pkg:maven/org.awaitility/awaitility@4.2.2",
+      "purl": "pkg:maven/org.awaitility/awaitility@4.3.0",
       "licenses": [],
       "properties": [
         {
@@ -1018,134 +876,134 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.eclipse.angus/angus-activation@2.0.2",
-      "group": "org.eclipse.angus",
-      "name": "angus-activation",
-      "version": "2.0.2",
+      "bom-ref": "pkg:maven/org.checkerframework/checker-qual@3.55.1",
+      "group": "org.checkerframework",
+      "name": "checker-qual",
+      "version": "3.55.1",
       "scope": "required",
-      "purl": "pkg:maven/org.eclipse.angus/angus-activation@2.0.2",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "runtime"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.flywaydb/flyway-core@10.10.0",
-      "group": "org.flywaydb",
-      "name": "flyway-core",
-      "version": "10.10.0",
-      "scope": "required",
-      "purl": "pkg:maven/org.flywaydb/flyway-core@10.10.0",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.flywaydb/flyway-database-postgresql@10.10.0",
-      "group": "org.flywaydb",
-      "name": "flyway-database-postgresql",
-      "version": "10.10.0",
-      "scope": "required",
-      "purl": "pkg:maven/org.flywaydb/flyway-database-postgresql@10.10.0",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.glassfish.jaxb/jaxb-core@4.0.5",
-      "group": "org.glassfish.jaxb",
-      "name": "jaxb-core",
-      "version": "4.0.5",
-      "scope": "required",
-      "purl": "pkg:maven/org.glassfish.jaxb/jaxb-core@4.0.5",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "runtime"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.glassfish.jaxb/jaxb-runtime@4.0.5",
-      "group": "org.glassfish.jaxb",
-      "name": "jaxb-runtime",
-      "version": "4.0.5",
-      "scope": "required",
-      "purl": "pkg:maven/org.glassfish.jaxb/jaxb-runtime@4.0.5",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "runtime"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.glassfish.jaxb/txw2@4.0.5",
-      "group": "org.glassfish.jaxb",
-      "name": "txw2",
-      "version": "4.0.5",
-      "scope": "required",
-      "purl": "pkg:maven/org.glassfish.jaxb/txw2@4.0.5",
-      "licenses": [],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "runtime"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.hamcrest/hamcrest@2.2",
-      "group": "org.hamcrest",
-      "name": "hamcrest",
-      "version": "2.2",
-      "scope": "optional",
-      "purl": "pkg:maven/org.hamcrest/hamcrest@2.2",
+      "purl": "pkg:maven/org.checkerframework/checker-qual@3.55.1",
       "licenses": [
         {
           "license": {
-            "name": "BSD License 3"
+            "name": "The MIT License"
           }
         }
       ],
       "properties": [
         {
           "name": "maven:scope",
-          "value": "test"
+          "value": "runtime"
         }
       ]
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.hamcrest/hamcrest-core@2.2",
+      "bom-ref": "pkg:maven/org.eclipse.angus/angus-activation@2.0.3",
+      "group": "org.eclipse.angus",
+      "name": "angus-activation",
+      "version": "2.0.3",
+      "scope": "required",
+      "purl": "pkg:maven/org.eclipse.angus/angus-activation@2.0.3",
+      "licenses": [],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.flywaydb/flyway-core@12.11.0",
+      "group": "org.flywaydb",
+      "name": "flyway-core",
+      "version": "12.11.0",
+      "scope": "required",
+      "purl": "pkg:maven/org.flywaydb/flyway-core@12.11.0",
+      "licenses": [],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.flywaydb/flyway-database-postgresql@12.11.0",
+      "group": "org.flywaydb",
+      "name": "flyway-database-postgresql",
+      "version": "12.11.0",
+      "scope": "required",
+      "purl": "pkg:maven/org.flywaydb/flyway-database-postgresql@12.11.0",
+      "licenses": [],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.glassfish.jaxb/jaxb-core@4.0.9",
+      "group": "org.glassfish.jaxb",
+      "name": "jaxb-core",
+      "version": "4.0.9",
+      "scope": "required",
+      "purl": "pkg:maven/org.glassfish.jaxb/jaxb-core@4.0.9",
+      "licenses": [],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.glassfish.jaxb/jaxb-runtime@4.0.9",
+      "group": "org.glassfish.jaxb",
+      "name": "jaxb-runtime",
+      "version": "4.0.9",
+      "scope": "required",
+      "purl": "pkg:maven/org.glassfish.jaxb/jaxb-runtime@4.0.9",
+      "licenses": [],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.glassfish.jaxb/txw2@4.0.9",
+      "group": "org.glassfish.jaxb",
+      "name": "txw2",
+      "version": "4.0.9",
+      "scope": "required",
+      "purl": "pkg:maven/org.glassfish.jaxb/txw2@4.0.9",
+      "licenses": [],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.hamcrest/hamcrest@3.0",
       "group": "org.hamcrest",
-      "name": "hamcrest-core",
-      "version": "2.2",
+      "name": "hamcrest",
+      "version": "3.0",
       "scope": "optional",
-      "purl": "pkg:maven/org.hamcrest/hamcrest-core@2.2",
+      "purl": "pkg:maven/org.hamcrest/hamcrest@3.0",
       "licenses": [
         {
           "license": {
-            "name": "BSD License 3"
+            "name": "BSD-3-Clause"
           }
         }
       ],
@@ -1185,16 +1043,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.hibernate.common/hibernate-commons-annotations@6.0.6.Final",
-      "group": "org.hibernate.common",
-      "name": "hibernate-commons-annotations",
-      "version": "6.0.6.Final",
+      "bom-ref": "pkg:maven/org.hibernate.models/hibernate-models@1.1.2",
+      "group": "org.hibernate.models",
+      "name": "hibernate-models",
+      "version": "1.1.2",
       "scope": "required",
-      "purl": "pkg:maven/org.hibernate.common/hibernate-commons-annotations@6.0.6.Final",
+      "purl": "pkg:maven/org.hibernate.models/hibernate-models@1.1.2",
       "licenses": [
         {
           "license": {
-            "name": "GNU Library General Public License v2.1 or later"
+            "name": "Apache License Version 2.0"
           }
         }
       ],
@@ -1207,16 +1065,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.hibernate.orm/hibernate-core@6.5.3.Final",
+      "bom-ref": "pkg:maven/org.hibernate.orm/hibernate-core@7.4.18.Final",
       "group": "org.hibernate.orm",
       "name": "hibernate-core",
-      "version": "6.5.3.Final",
+      "version": "7.4.18.Final",
       "scope": "required",
-      "purl": "pkg:maven/org.hibernate.orm/hibernate-core@6.5.3.Final",
+      "purl": "pkg:maven/org.hibernate.orm/hibernate-core@7.4.18.Final",
       "licenses": [
         {
           "license": {
-            "name": "GNU Library General Public License v2.1 or later"
+            "name": "Apache License, Version 2.0"
           }
         }
       ],
@@ -1229,13 +1087,19 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.hibernate.validator/hibernate-validator@8.0.2.Final",
+      "bom-ref": "pkg:maven/org.hibernate.validator/hibernate-validator@9.1.6.Final",
       "group": "org.hibernate.validator",
       "name": "hibernate-validator",
-      "version": "8.0.2.Final",
+      "version": "9.1.6.Final",
       "scope": "required",
-      "purl": "pkg:maven/org.hibernate.validator/hibernate-validator@8.0.2.Final",
-      "licenses": [],
+      "purl": "pkg:maven/org.hibernate.validator/hibernate-validator@9.1.6.Final",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License 2.0"
+          }
+        }
+      ],
       "properties": [
         {
           "name": "maven:scope",
@@ -1245,12 +1109,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.jboss.logging/jboss-logging@3.5.3.Final",
+      "bom-ref": "pkg:maven/org.jboss.logging/jboss-logging@3.6.3.Final",
       "group": "org.jboss.logging",
       "name": "jboss-logging",
-      "version": "3.5.3.Final",
+      "version": "3.6.3.Final",
       "scope": "required",
-      "purl": "pkg:maven/org.jboss.logging/jboss-logging@3.5.3.Final",
+      "purl": "pkg:maven/org.jboss.logging/jboss-logging@3.6.3.Final",
       "licenses": [
         {
           "license": {
@@ -1289,12 +1153,34 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.junit.jupiter/junit-jupiter@5.10.5",
+      "bom-ref": "pkg:maven/org.jspecify/jspecify@1.0.1",
+      "group": "org.jspecify",
+      "name": "jspecify",
+      "version": "1.0.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.jspecify/jspecify@1.0.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "The Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.junit.jupiter/junit-jupiter@6.1.3",
       "group": "org.junit.jupiter",
       "name": "junit-jupiter",
-      "version": "5.10.5",
+      "version": "6.1.3",
       "scope": "optional",
-      "purl": "pkg:maven/org.junit.jupiter/junit-jupiter@5.10.5",
+      "purl": "pkg:maven/org.junit.jupiter/junit-jupiter@6.1.3",
       "licenses": [
         {
           "license": {
@@ -1311,12 +1197,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.junit.jupiter/junit-jupiter-api@5.10.5",
+      "bom-ref": "pkg:maven/org.junit.jupiter/junit-jupiter-api@6.1.3",
       "group": "org.junit.jupiter",
       "name": "junit-jupiter-api",
-      "version": "5.10.5",
+      "version": "6.1.3",
       "scope": "optional",
-      "purl": "pkg:maven/org.junit.jupiter/junit-jupiter-api@5.10.5",
+      "purl": "pkg:maven/org.junit.jupiter/junit-jupiter-api@6.1.3",
       "licenses": [
         {
           "license": {
@@ -1333,12 +1219,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.junit.jupiter/junit-jupiter-engine@5.10.5",
+      "bom-ref": "pkg:maven/org.junit.jupiter/junit-jupiter-engine@6.1.3",
       "group": "org.junit.jupiter",
       "name": "junit-jupiter-engine",
-      "version": "5.10.5",
+      "version": "6.1.3",
       "scope": "optional",
-      "purl": "pkg:maven/org.junit.jupiter/junit-jupiter-engine@5.10.5",
+      "purl": "pkg:maven/org.junit.jupiter/junit-jupiter-engine@6.1.3",
       "licenses": [
         {
           "license": {
@@ -1355,12 +1241,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.junit.jupiter/junit-jupiter-params@5.10.5",
+      "bom-ref": "pkg:maven/org.junit.jupiter/junit-jupiter-params@6.1.3",
       "group": "org.junit.jupiter",
       "name": "junit-jupiter-params",
-      "version": "5.10.5",
+      "version": "6.1.3",
       "scope": "optional",
-      "purl": "pkg:maven/org.junit.jupiter/junit-jupiter-params@5.10.5",
+      "purl": "pkg:maven/org.junit.jupiter/junit-jupiter-params@6.1.3",
       "licenses": [
         {
           "license": {
@@ -1377,12 +1263,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.junit.platform/junit-platform-commons@1.10.5",
+      "bom-ref": "pkg:maven/org.junit.platform/junit-platform-commons@6.1.3",
       "group": "org.junit.platform",
       "name": "junit-platform-commons",
-      "version": "1.10.5",
+      "version": "6.1.3",
       "scope": "optional",
-      "purl": "pkg:maven/org.junit.platform/junit-platform-commons@1.10.5",
+      "purl": "pkg:maven/org.junit.platform/junit-platform-commons@6.1.3",
       "licenses": [
         {
           "license": {
@@ -1399,12 +1285,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.junit.platform/junit-platform-engine@1.10.5",
+      "bom-ref": "pkg:maven/org.junit.platform/junit-platform-engine@6.1.3",
       "group": "org.junit.platform",
       "name": "junit-platform-engine",
-      "version": "1.10.5",
+      "version": "6.1.3",
       "scope": "optional",
-      "purl": "pkg:maven/org.junit.platform/junit-platform-engine@1.10.5",
+      "purl": "pkg:maven/org.junit.platform/junit-platform-engine@6.1.3",
       "licenses": [
         {
           "license": {
@@ -1421,34 +1307,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.latencyutils/LatencyUtils@2.0.3",
-      "group": "org.latencyutils",
-      "name": "LatencyUtils",
-      "version": "2.0.3",
-      "scope": "required",
-      "purl": "pkg:maven/org.latencyutils/LatencyUtils@2.0.3",
-      "licenses": [
-        {
-          "license": {
-            "name": "Public Domain, per Creative Commons CC0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "runtime"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.mockito/mockito-core@5.11.0",
+      "bom-ref": "pkg:maven/org.mockito/mockito-core@5.24.0",
       "group": "org.mockito",
       "name": "mockito-core",
-      "version": "5.11.0",
+      "version": "5.24.0",
       "scope": "optional",
-      "purl": "pkg:maven/org.mockito/mockito-core@5.11.0",
+      "purl": "pkg:maven/org.mockito/mockito-core@5.24.0",
       "licenses": [
         {
           "license": {
@@ -1465,12 +1329,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.mockito/mockito-junit-jupiter@5.11.0",
+      "bom-ref": "pkg:maven/org.mockito/mockito-junit-jupiter@5.24.0",
       "group": "org.mockito",
       "name": "mockito-junit-jupiter",
-      "version": "5.11.0",
+      "version": "5.24.0",
       "scope": "optional",
-      "purl": "pkg:maven/org.mockito/mockito-junit-jupiter@5.11.0",
+      "purl": "pkg:maven/org.mockito/mockito-junit-jupiter@5.24.0",
       "licenses": [
         {
           "license": {
@@ -1525,12 +1389,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.ow2.asm/asm@9.7.1",
+      "bom-ref": "pkg:maven/org.ow2.asm/asm@9.11.1",
       "group": "org.ow2.asm",
       "name": "asm",
-      "version": "9.7.1",
+      "version": "9.11.1",
       "scope": "optional",
-      "purl": "pkg:maven/org.ow2.asm/asm@9.7.1",
+      "purl": "pkg:maven/org.ow2.asm/asm@9.11.1",
       "licenses": [
         {
           "license": {
@@ -1547,12 +1411,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.postgresql/postgresql@42.7.12",
+      "bom-ref": "pkg:maven/org.postgresql/postgresql@42.7.15",
       "group": "org.postgresql",
       "name": "postgresql",
-      "version": "42.7.12",
+      "version": "42.7.15",
       "scope": "required",
-      "purl": "pkg:maven/org.postgresql/postgresql@42.7.12",
+      "purl": "pkg:maven/org.postgresql/postgresql@42.7.15",
       "licenses": [
         {
           "license": {
@@ -1569,12 +1433,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.projectlombok/lombok@1.18.38",
+      "bom-ref": "pkg:maven/org.projectlombok/lombok@1.18.48",
       "group": "org.projectlombok",
       "name": "lombok",
-      "version": "1.18.38",
+      "version": "1.18.48",
       "scope": "required",
-      "purl": "pkg:maven/org.projectlombok/lombok@1.18.38",
+      "purl": "pkg:maven/org.projectlombok/lombok@1.18.48",
       "licenses": [
         {
           "license": {
@@ -1635,12 +1499,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.slf4j/jul-to-slf4j@2.0.17",
+      "bom-ref": "pkg:maven/org.slf4j/jul-to-slf4j@2.0.20",
       "group": "org.slf4j",
       "name": "jul-to-slf4j",
-      "version": "2.0.17",
+      "version": "2.0.20",
       "scope": "required",
-      "purl": "pkg:maven/org.slf4j/jul-to-slf4j@2.0.17",
+      "purl": "pkg:maven/org.slf4j/jul-to-slf4j@2.0.20",
       "licenses": [],
       "properties": [
         {
@@ -1651,12 +1515,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.slf4j/slf4j-api@2.0.17",
+      "bom-ref": "pkg:maven/org.slf4j/slf4j-api@2.0.20",
       "group": "org.slf4j",
       "name": "slf4j-api",
-      "version": "2.0.17",
+      "version": "2.0.20",
       "scope": "required",
-      "purl": "pkg:maven/org.slf4j/slf4j-api@2.0.17",
+      "purl": "pkg:maven/org.slf4j/slf4j-api@2.0.20",
       "licenses": [],
       "properties": [
         {
@@ -1667,12 +1531,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1689,12 +1553,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-actuator@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-actuator@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-actuator",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-actuator@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-actuator@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1711,12 +1575,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-actuator-autoconfigure@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-actuator-autoconfigure@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-actuator-autoconfigure",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-actuator-autoconfigure@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-actuator-autoconfigure@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1733,12 +1597,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-autoconfigure",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1755,12 +1619,364 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-data-commons@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-data-commons",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-data-commons@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-data-jpa@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-data-jpa",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-data-jpa@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-flyway@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-flyway",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-flyway@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-health@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-health",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-health@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-hibernate@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-hibernate",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-hibernate@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-http-converter@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-http-converter",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-http-converter@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-jackson@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-jackson",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-jackson@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-jdbc@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-jdbc",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-jdbc@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-jpa@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-jpa",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-jpa@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-micrometer-metrics@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-micrometer-metrics",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-micrometer-metrics@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-micrometer-observation@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-micrometer-observation",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-micrometer-observation@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-persistence@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-persistence",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-persistence@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-resttestclient@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-resttestclient",
+      "version": "4.2.1",
+      "scope": "optional",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-resttestclient@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "test"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-security@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-security",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-security@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-servlet@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-servlet",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-servlet@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-sql@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-sql",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-sql@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1777,12 +1993,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-actuator@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-actuator@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter-actuator",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-actuator@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-actuator@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1799,34 +2015,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-aop@3.3.13",
-      "group": "org.springframework.boot",
-      "name": "spring-boot-starter-aop",
-      "version": "3.3.13",
-      "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-aop@3.3.13",
-      "licenses": [
-        {
-          "license": {
-            "name": "Apache License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-data-jpa@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-data-jpa@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter-data-jpa",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-data-jpa@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-data-jpa@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1843,12 +2037,78 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-jdbc@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-flyway@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-starter-flyway",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-flyway@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-jackson@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-starter-jackson",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-jackson@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-jackson-test@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-starter-jackson-test",
+      "version": "4.2.1",
+      "scope": "optional",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-jackson-test@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "test"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-jdbc@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter-jdbc",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-jdbc@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-jdbc@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1865,34 +2125,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-json@3.3.13",
-      "group": "org.springframework.boot",
-      "name": "spring-boot-starter-json",
-      "version": "3.3.13",
-      "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-json@3.3.13",
-      "licenses": [
-        {
-          "license": {
-            "name": "Apache License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-logging@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-logging@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter-logging",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-logging@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-logging@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1909,12 +2147,34 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-security@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-micrometer-metrics@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-starter-micrometer-metrics",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-micrometer-metrics@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-security@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter-security",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-security@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-security@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1931,12 +2191,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-test@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-test@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter-test",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "optional",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-test@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-test@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1953,12 +2213,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter-tomcat",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1975,12 +2235,34 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-validation@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat-runtime@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-starter-tomcat-runtime",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat-runtime@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-validation@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-starter-validation",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-validation@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-validation@4.2.1",
       "licenses": [
         {
           "license": {
@@ -1997,12 +2279,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-webmvc@4.2.1",
       "group": "org.springframework.boot",
-      "name": "spring-boot-starter-web",
-      "version": "3.3.13",
+      "name": "spring-boot-starter-webmvc",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-webmvc@4.2.1",
       "licenses": [
         {
           "license": {
@@ -2019,12 +2301,34 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-test@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-webmvc-test@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-starter-webmvc-test",
+      "version": "4.2.1",
+      "scope": "optional",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-webmvc-test@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "test"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-test@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-test",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "optional",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-test@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-test@4.2.1",
       "licenses": [
         {
           "license": {
@@ -2041,12 +2345,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-test-autoconfigure@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-test-autoconfigure@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-test-autoconfigure",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "optional",
-      "purl": "pkg:maven/org.springframework.boot/spring-boot-test-autoconfigure@3.3.13",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-test-autoconfigure@4.2.1",
       "licenses": [
         {
           "license": {
@@ -2063,12 +2367,144 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.data/spring-data-commons@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-tomcat@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-tomcat",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-tomcat@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-transaction@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-transaction",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-transaction@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-validation@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-validation",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-validation@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-web-server@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-web-server",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-web-server@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-webmvc@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-webmvc",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-webmvc@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-webmvc-test@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-webmvc-test",
+      "version": "4.2.1",
+      "scope": "optional",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-webmvc-test@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "test"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.data/spring-data-commons@4.2.1",
       "group": "org.springframework.data",
       "name": "spring-data-commons",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.data/spring-data-commons@3.3.13",
+      "purl": "pkg:maven/org.springframework.data/spring-data-commons@4.2.1",
       "licenses": [],
       "properties": [
         {
@@ -2079,12 +2515,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.data/spring-data-jpa@3.3.13",
+      "bom-ref": "pkg:maven/org.springframework.data/spring-data-jpa@4.2.1",
       "group": "org.springframework.data",
       "name": "spring-data-jpa",
-      "version": "3.3.13",
+      "version": "4.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.data/spring-data-jpa@3.3.13",
+      "purl": "pkg:maven/org.springframework.data/spring-data-jpa@4.2.1",
       "licenses": [],
       "properties": [
         {
@@ -2095,12 +2531,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.security/spring-security-config@6.3.10",
+      "bom-ref": "pkg:maven/org.springframework.security/spring-security-config@7.2.1",
       "group": "org.springframework.security",
       "name": "spring-security-config",
-      "version": "6.3.10",
+      "version": "7.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.security/spring-security-config@6.3.10",
+      "purl": "pkg:maven/org.springframework.security/spring-security-config@7.2.1",
       "licenses": [
         {
           "license": {
@@ -2117,12 +2553,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.security/spring-security-core@6.3.10",
+      "bom-ref": "pkg:maven/org.springframework.security/spring-security-core@7.2.1",
       "group": "org.springframework.security",
       "name": "spring-security-core",
-      "version": "6.3.10",
+      "version": "7.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.security/spring-security-core@6.3.10",
+      "purl": "pkg:maven/org.springframework.security/spring-security-core@7.2.1",
       "licenses": [
         {
           "license": {
@@ -2139,12 +2575,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.security/spring-security-crypto@6.3.10",
+      "bom-ref": "pkg:maven/org.springframework.security/spring-security-crypto@7.2.1",
       "group": "org.springframework.security",
       "name": "spring-security-crypto",
-      "version": "6.3.10",
+      "version": "7.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.security/spring-security-crypto@6.3.10",
+      "purl": "pkg:maven/org.springframework.security/spring-security-crypto@7.2.1",
       "licenses": [
         {
           "license": {
@@ -2161,12 +2597,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.security/spring-security-test@6.3.10",
+      "bom-ref": "pkg:maven/org.springframework.security/spring-security-test@7.2.1",
       "group": "org.springframework.security",
       "name": "spring-security-test",
-      "version": "6.3.10",
+      "version": "7.2.1",
       "scope": "optional",
-      "purl": "pkg:maven/org.springframework.security/spring-security-test@6.3.10",
+      "purl": "pkg:maven/org.springframework.security/spring-security-test@7.2.1",
       "licenses": [
         {
           "license": {
@@ -2183,12 +2619,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework.security/spring-security-web@6.3.10",
+      "bom-ref": "pkg:maven/org.springframework.security/spring-security-web@7.2.1",
       "group": "org.springframework.security",
       "name": "spring-security-web",
-      "version": "6.3.10",
+      "version": "7.2.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework.security/spring-security-web@6.3.10",
+      "purl": "pkg:maven/org.springframework.security/spring-security-web@7.2.1",
       "licenses": [
         {
           "license": {
@@ -2205,12 +2641,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-aop@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-aop@7.1.1",
       "group": "org.springframework",
       "name": "spring-aop",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-aop@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-aop@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2227,12 +2663,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-aspects@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-aspects@7.1.1",
       "group": "org.springframework",
       "name": "spring-aspects",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-aspects@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-aspects@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2249,12 +2685,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-beans@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-beans@7.1.1",
       "group": "org.springframework",
       "name": "spring-beans",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-beans@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-beans@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2271,12 +2707,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-context@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-context@7.1.1",
       "group": "org.springframework",
       "name": "spring-context",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-context@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-context@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2293,12 +2729,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-core@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-core@7.1.1",
       "group": "org.springframework",
       "name": "spring-core",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-core@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-core@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2315,12 +2751,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-expression@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-expression@7.1.1",
       "group": "org.springframework",
       "name": "spring-expression",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-expression@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-expression@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2337,34 +2773,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-jcl@6.1.21",
-      "group": "org.springframework",
-      "name": "spring-jcl",
-      "version": "6.1.21",
-      "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-jcl@6.1.21",
-      "licenses": [
-        {
-          "license": {
-            "name": "Apache License, Version 2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "compile"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-jdbc@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-jdbc@7.1.1",
       "group": "org.springframework",
       "name": "spring-jdbc",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-jdbc@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-jdbc@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2381,12 +2795,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-orm@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-orm@7.1.1",
       "group": "org.springframework",
       "name": "spring-orm",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-orm@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-orm@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2403,12 +2817,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-test@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-test@7.1.1",
       "group": "org.springframework",
       "name": "spring-test",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "optional",
-      "purl": "pkg:maven/org.springframework/spring-test@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-test@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2425,12 +2839,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-tx@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-tx@7.1.1",
       "group": "org.springframework",
       "name": "spring-tx",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-tx@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-tx@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2447,12 +2861,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-web@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-web@7.1.1",
       "group": "org.springframework",
       "name": "spring-web",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-web@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-web@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2469,12 +2883,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.springframework/spring-webmvc@6.1.21",
+      "bom-ref": "pkg:maven/org.springframework/spring-webmvc@7.1.1",
       "group": "org.springframework",
       "name": "spring-webmvc",
-      "version": "6.1.21",
+      "version": "7.1.1",
       "scope": "required",
-      "purl": "pkg:maven/org.springframework/spring-webmvc@6.1.21",
+      "purl": "pkg:maven/org.springframework/spring-webmvc@7.1.1",
       "licenses": [
         {
           "license": {
@@ -2491,100 +2905,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.testcontainers/database-commons@1.21.4",
-      "group": "org.testcontainers",
-      "name": "database-commons",
-      "version": "1.21.4",
-      "scope": "optional",
-      "purl": "pkg:maven/org.testcontainers/database-commons@1.21.4",
-      "licenses": [
-        {
-          "license": {
-            "name": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "test"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.testcontainers/jdbc@1.21.4",
-      "group": "org.testcontainers",
-      "name": "jdbc",
-      "version": "1.21.4",
-      "scope": "optional",
-      "purl": "pkg:maven/org.testcontainers/jdbc@1.21.4",
-      "licenses": [
-        {
-          "license": {
-            "name": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "test"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.testcontainers/junit-jupiter@1.21.4",
-      "group": "org.testcontainers",
-      "name": "junit-jupiter",
-      "version": "1.21.4",
-      "scope": "optional",
-      "purl": "pkg:maven/org.testcontainers/junit-jupiter@1.21.4",
-      "licenses": [
-        {
-          "license": {
-            "name": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "test"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.testcontainers/postgresql@1.21.4",
-      "group": "org.testcontainers",
-      "name": "postgresql",
-      "version": "1.21.4",
-      "scope": "optional",
-      "purl": "pkg:maven/org.testcontainers/postgresql@1.21.4",
-      "licenses": [
-        {
-          "license": {
-            "name": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "maven:scope",
-          "value": "test"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:maven/org.testcontainers/testcontainers@1.21.4",
+      "bom-ref": "pkg:maven/org.testcontainers/testcontainers@2.0.5",
       "group": "org.testcontainers",
       "name": "testcontainers",
-      "version": "1.21.4",
+      "version": "2.0.5",
       "scope": "optional",
-      "purl": "pkg:maven/org.testcontainers/testcontainers@1.21.4",
+      "purl": "pkg:maven/org.testcontainers/testcontainers@2.0.5",
       "licenses": [
         {
           "license": {
@@ -2601,12 +2927,100 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.xmlunit/xmlunit-core@2.10.0",
+      "bom-ref": "pkg:maven/org.testcontainers/testcontainers-database-commons@2.0.5",
+      "group": "org.testcontainers",
+      "name": "testcontainers-database-commons",
+      "version": "2.0.5",
+      "scope": "optional",
+      "purl": "pkg:maven/org.testcontainers/testcontainers-database-commons@2.0.5",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "test"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.testcontainers/testcontainers-jdbc@2.0.5",
+      "group": "org.testcontainers",
+      "name": "testcontainers-jdbc",
+      "version": "2.0.5",
+      "scope": "optional",
+      "purl": "pkg:maven/org.testcontainers/testcontainers-jdbc@2.0.5",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "test"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.testcontainers/testcontainers-junit-jupiter@2.0.5",
+      "group": "org.testcontainers",
+      "name": "testcontainers-junit-jupiter",
+      "version": "2.0.5",
+      "scope": "optional",
+      "purl": "pkg:maven/org.testcontainers/testcontainers-junit-jupiter@2.0.5",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "test"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.testcontainers/testcontainers-postgresql@2.0.5",
+      "group": "org.testcontainers",
+      "name": "testcontainers-postgresql",
+      "version": "2.0.5",
+      "scope": "optional",
+      "purl": "pkg:maven/org.testcontainers/testcontainers-postgresql@2.0.5",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "test"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.xmlunit/xmlunit-core@2.14.0",
       "group": "org.xmlunit",
       "name": "xmlunit-core",
-      "version": "2.10.0",
+      "version": "2.14.0",
       "scope": "optional",
-      "purl": "pkg:maven/org.xmlunit/xmlunit-core@2.10.0",
+      "purl": "pkg:maven/org.xmlunit/xmlunit-core@2.14.0",
       "licenses": [],
       "properties": [
         {
@@ -2617,16 +3031,60 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:maven/org.yaml/snakeyaml@2.2",
+      "bom-ref": "pkg:maven/org.yaml/snakeyaml@2.7",
       "group": "org.yaml",
       "name": "snakeyaml",
-      "version": "2.2",
+      "version": "2.7",
       "scope": "required",
-      "purl": "pkg:maven/org.yaml/snakeyaml@2.2",
+      "purl": "pkg:maven/org.yaml/snakeyaml@2.7",
       "licenses": [
         {
           "license": {
             "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/tools.jackson.core/jackson-core@3.1.9",
+      "group": "tools.jackson.core",
+      "name": "jackson-core",
+      "version": "3.1.9",
+      "scope": "required",
+      "purl": "pkg:maven/tools.jackson.core/jackson-core@3.1.9",
+      "licenses": [
+        {
+          "license": {
+            "name": "The Apache Software License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/tools.jackson.core/jackson-databind@3.1.9",
+      "group": "tools.jackson.core",
+      "name": "jackson-databind",
+      "version": "3.1.9",
+      "scope": "required",
+      "purl": "pkg:maven/tools.jackson.core/jackson-databind@3.1.9",
+      "licenses": [
+        {
+          "license": {
+            "name": "The Apache Software License, Version 2.0"
           }
         }
       ],

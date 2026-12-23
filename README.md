@@ -1,6 +1,6 @@
 # LedgerFlow — Merchant Settlement & Reconciliation Engine
 
-A simulated payment-processor settlement system in **Java 17 / Spring Boot 3**,
+A simulated payment-processor settlement system in **Java 17 / Spring Boot 4.2.1**,
 backed by **PostgreSQL** with **Flyway** migrations.
 
 > **Public rollout in progress:** features are landing daily through issues

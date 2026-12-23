@@ -9,7 +9,7 @@
                 +---------+---------+
                           | /api/v1
                 +---------v---------+
-                |  Spring Boot 3    |
+                |  Spring Boot 4    |
                 |  Controllers      |  DTOs + validation, @PreAuthorize
                 +---------+---------+
                           |

@@ -99,7 +99,7 @@ into `~/.m2` (see progress log for the list); the resolver run
 (JaCoCo version properties + a reporting-api property quirk) — none
 of them affect the tree.
 
-### Still open (71 records) — triaged, not fixed
+### Still open at Phase 5 (71 records) — triaged, since closed by the Boot 4.2.1 upgrade below
 
 All 71 need a **minor-line upgrade** (Spring Boot 3.4/3.5,
 Jackson 2.18.x, Tomcat 10.1.58+/11.x), which changes the runtime
@@ -124,3 +124,52 @@ Recommended next step (not done in Phase 5): evaluate Spring Boot
 Jackson 2.18.x) on a branch with the full integration suite + a
 live deploy check. Do not jump to Boot 4.x / Framework 7.x without
 the same evaluation — that is a major-version migration, not a patch.
+
+## Spring Boot 4.2.1 upgrade — 2026-12-23
+
+The Phase 5 recommendation above was overtaken by support dates:
+Spring Boot 3.4.13 is the last open-source 3.4 release, OSS support
+for 3.4 ended 31 Dec 2025, and the December 2026 CVE batch has no
+free fix for Boot 3.5 or older. Landing on 3.4.13 would have meant
+landing on an unsupported line, so the upgrade went straight to
+Spring Boot 4.2.1, a supported line, with the full suite in CI as
+the evaluation gate.
+
+What the generation migration changed:
+
+- Parent 3.3.13 -> 4.2.1: Spring Framework 7.1.1, Spring Security
+  7.2.1, Spring Data 4.2.1, Tomcat 11.0.30, Hibernate 7.4.18,
+  Flyway 12.11.0, Micrometer 1.18.1, JUnit Jupiter 6.1.3.
+- Modular starters: `spring-boot-starter-web` ->
+  `spring-boot-starter-webmvc`, bare `flyway-core` ->
+  `spring-boot-starter-flyway` (without the starter, Flyway
+  auto-configuration is not on the classpath and migrations
+  silently stop running), and `spring-boot-starter-webmvc-test`
+  for `AutoConfigureMockMvc`, which moved packages.
+- Jackson 3 (3.1.9): `com.fasterxml.jackson` -> `tools.jackson`
+  for databind/core (annotations stay in
+  `com.fasterxml.jackson.annotation`), checked exceptions became
+  unchecked `JacksonException`, Java time support is built into
+  databind, and `WRITE_DATES_AS_TIMESTAMPS` moved to
+  `DateTimeFeature`. Application behaviour is unchanged.
+- Testcontainers 1.21.4 -> 2.0.5 (the version Boot 4.2.1 manages):
+  module artifacts renamed with a `testcontainers-` prefix and
+  `PostgreSQLContainer` moved to `org.testcontainers.postgresql`
+  without a type parameter. The explicit Testcontainers BOM import
+  was removed; Boot manages the version.
+- Every Phase 5 pin was removed, because Boot 4.2.1 manages a
+  newer version than each pin and keeping one would have
+  downgraded the platform: postgresql 42.7.12 pin vs 42.7.15
+  managed, logback 1.5.34 vs 1.6.8, log4j2 2.25.5 vs 2.26.1,
+  commons-lang3 3.18.0 vs 3.21.0, assertj 3.27.7 (equal to
+  managed), xmlunit 2.10.0 vs 2.14.0, and commons-compress
+  1.26.0 vs 1.28.0 now brought in by Testcontainers 2. There are
+  no dependency version overrides left in `pom.xml`.
+
+Re-scan 2026-12-23 (`bash scripts/scan-dependencies.sh`): 146
+components resolved, SBOM regenerated at
+`sbom/ledgerflow-1.0.0.cdx.json`, **0 OSV records** for the pinned
+versions, down from 71 on Boot 3.3.13. EX-1 in
+`docs/SECURITY_SCAN_EXCEPTIONS.md` is closed by this upgrade; the
+other exceptions are unaffected. A clean scan is a point-in-time
+result: keep the monthly and per-change re-scan cadence.

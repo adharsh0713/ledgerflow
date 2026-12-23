@@ -1,7 +1,7 @@
 package com.ledgerflow.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.ledgerflow.domain.IdempotencyRecord;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.IdempotencyRecordRepository;
@@ -130,7 +130,7 @@ public class IdempotencyService {
         try {
             String json = objectMapper.writeValueAsString(new TreeMap<>(fields));
             return sha256Hex(json);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Cannot hash idempotency fields", e);
         }
     }
@@ -259,7 +259,7 @@ public class IdempotencyService {
             record.setHttpStatus(httpStatus);
             record.setStatus("COMPLETED");
             repository.save(record);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Cannot serialise idempotency response", e);
         }
     }
@@ -333,7 +333,7 @@ public class IdempotencyService {
     private <T> T readBody(IdempotencyRecord record, Class<T> type) {
         try {
             return objectMapper.readValue(record.getResponseBody(), type);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Stored idempotency response is corrupt", e);
         }
     }

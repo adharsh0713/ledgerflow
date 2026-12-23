@@ -1,8 +1,8 @@
 package com.ledgerflow.fixtures;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.cfg.DateTimeFeature;
+import tools.jackson.databind.json.JsonMapper;
 import com.ledgerflow.dto.Dtos.CreateMerchantRequest;
 import com.ledgerflow.dto.Dtos.CreatePaymentRequest;
 import com.ledgerflow.dto.Dtos.CreateSettlementRequest;
@@ -261,10 +261,13 @@ public class FixtureService {
         if (parent != null) {
             Files.createDirectories(parent);
         }
-        ObjectMapper mapper = new ObjectMapper();
-        mapper.registerModule(new JavaTimeModule());
-        mapper.enable(SerializationFeature.INDENT_OUTPUT);
-        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        // Jackson 3: Java time support is built into databind (no
+        // separate JavaTimeModule), mappers are built immutably, and
+        // WRITE_DATES_AS_TIMESTAMPS moved to DateTimeFeature.
+        JsonMapper mapper = JsonMapper.builder()
+            .enable(SerializationFeature.INDENT_OUTPUT)
+            .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
+            .build();
         Files.writeString(out, mapper.writeValueAsString(manifest));
         return manifest;
     }

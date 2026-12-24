@@ -27,6 +27,15 @@ bash demo/demo.sh        # end-to-end demo
   production use.
 - Logs: `com.ledgerflow` at INFO; SQL at WARN.
 
+- Console Settlements tab: "Preview a settlement" shows what a
+  settlement would include (cutoff, totals, per-item rows) without
+  creating anything — available to every role with
+  `settlements.read`. Opening a settlement also lists its payout
+  attempts; triggering an attempt needs `settlements.process` and
+  abandoning one needs `settlements.cancel`. The "Simulate failure"
+  checkbox is a test switch: the simulated processor fails that
+  attempt. Payouts are simulated; no real money moves.
+
 ## Outbox worker runbook
 - **Schedule:** `@Scheduled(fixedDelay)` every
   `ledgerflow.outbox.poll-interval-ms` (default 30 s), at most

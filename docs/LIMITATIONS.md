@@ -8,9 +8,6 @@
 - **No real bank payout.** The payout lifecycle exists in simulated
   form (attempts with retry, abandon → FAILED batch, payout posting
   exactly once on success), but no money moves to a bank account.
-- **Settlement preview and payout endpoints have no console UI yet.**
-  They are API-only in Phase 2; the console still offers create +
-  lookup for settlements.
 - **Outbox delivery is a log line.** The
   worker polls every 30 s and drains `outbox_events` to DONE; v1
   delivery is one structured `OUTBOX_DELIVERED` log line per event

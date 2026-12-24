@@ -1,7 +1,10 @@
 package com.ledgerflow;
 
+import com.ledgerflow.service.OutboxProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 import java.net.URI;
 import java.net.URLDecoder;
@@ -13,6 +16,8 @@ import java.nio.charset.StandardCharsets;
  * NOT a real payment gateway, NOT PCI DSS certified.
  */
 @SpringBootApplication
+@EnableScheduling
+@EnableConfigurationProperties(OutboxProperties.class)
 public class LedgerFlowApplication {
     public static void main(String[] args) {
         applyDatabaseUrl();

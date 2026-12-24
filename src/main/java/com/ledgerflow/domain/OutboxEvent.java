@@ -15,11 +15,11 @@ import java.util.UUID;
  * transaction as the financial command that caused it, for later
  * non-transactional work (notifications, exports).
  *
- * <p>Write side only in Phase 2: no worker or scheduler reads this table
- * yet. The claim/lease protocol a future worker must follow is defined
- * in docs/OUTBOX.md, and the columns it needs (claimed_by,
- * claimed_until, attempt_count, processed_at) already exist here so the
- * protocol does not need a schema change later. A consumer must treat
+ * <p>Read side (follow-up Item 2): {@code OutboxWorker} claims rows
+ * through {@code OutboxService} under the claim/lease protocol in
+ * docs/OUTBOX.md, and the columns it needs (claimed_by,
+ * claimed_until, attempt_count, processed_at) already exist here, so
+ * the protocol needed no schema change. A consumer must treat
  * delivery as at-least-once and dedupe on the event id.
  */
 @Entity

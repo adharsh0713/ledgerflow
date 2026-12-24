@@ -10,3 +10,12 @@ spring:
       ddl-auto: validate
   flyway:
     enabled: true
+
+ledgerflow:
+  outbox:
+    # The worker must not run in Spring-context tests: polling could
+    # claim/process events mid-test and break the outbox-count
+    # assertions in ReliabilityIntegrationTest (and any test that
+    # writes a financial command). Unit tests construct the worker
+    # directly and are unaffected.
+    enabled: false

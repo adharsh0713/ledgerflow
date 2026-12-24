@@ -63,6 +63,15 @@ spring:
 ledgerflow:
   reconciliation:
     date-tolerance-days: 2        # statement value_date may differ by +/- 2 days
+  outbox:
+    # Outbox worker (docs/OUTBOX.md): polls every 30 s, claims at most
+    # 20 events per poll across all tenants, 5-minute claim lease,
+    # FAILED after 5 attempts. Set enabled=false to stop the worker
+    # without stopping the app; the test profile does exactly that so
+    # a Spring-context test never claims events mid-test.
+    enabled: true
+    poll-interval-ms: 30000
+    batch-size: 20
 
 logging:
   level:

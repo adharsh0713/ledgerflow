@@ -12,7 +12,9 @@ bash demo/demo.sh        # end-to-end demo
 | --- | --- | --- |
 | `DB_URL` | `jdbc:postgresql://localhost:5432/ledgerflow` | JDBC URL |
 | `DB_USER` / `DB_PASSWORD` | `ledgerflow` / `ledgerflow` | DB credentials |
-| `ledgerflow.fee.percent` | 2 | fee percent (code constant in `Money`) |
+| `ledgerflow.outbox.enabled` | `true` | worker on/off (`false` removes the bean; test profile sets `false`) |
+| `ledgerflow.outbox.poll-interval-ms` | `30000` | fixed delay between worker polls |
+| `ledgerflow.outbox.batch-size` | `20` | max events claimed per poll, across all tenants |
 | `ledgerflow.reconciliation.date-tolerance-days` | 2 | matching date tolerance |
 | Hikari `maximum-pool-size` / `minimum-idle` / `connection-timeout` | 10 / 2 / 5000 ms | see Degraded mode below; do not set the pool to 1 (breaks startup) |
 | Hibernate JDBC batching | `batch_size: 50`, `order_inserts`, `order_updates`, `batch_versioned_data` | batched import inserts (Phase 3) |
@@ -24,6 +26,45 @@ bash demo/demo.sh        # end-to-end demo
   should always be empty. Expose it as an admin endpoint before
   production use.
 - Logs: `com.ledgerflow` at INFO; SQL at WARN.
+
+## Outbox worker runbook
+- **Schedule:** `@Scheduled(fixedDelay)` every
+  `ledgerflow.outbox.poll-interval-ms` (default 30 s), at most
+  `ledgerflow.outbox.batch-size` (default 20) events per poll across
+  all tenants; 5-minute claim lease, FAILED after 5 attempts
+  (`OutboxService.CLAIM_LEASE` / `MAX_ATTEMPTS`). Fixed delay, so a
+  slow poll never overlaps itself. One bad tenant or event never
+  stalls the rest of the poll.
+- **How to tell it is running:** at startup the log carries
+  `OUTBOX_WORKER_STARTED worker_id=<uuid> poll_interval_ms=30000
+  batch_size=20` (a new random worker id per start — the lease, not
+  the id, makes reclaim safe). Each delivered event logs
+  `OUTBOX_DELIVERED event_id=… event_type=… tenant_id=…`. In v1 that
+  log line IS the delivery record: no notification was sent and none
+  is claimed. If PENDING rows stop draining, check for the startup
+  line first (worker disabled? `ledgerflow.outbox.enabled=false`),
+  then for `OUTBOX_POLL_FAILED` lines (DB errors per tenant).
+- **How to tell it is stuck:** `SELECT status, count(*) FROM
+  outbox_events GROUP BY status;` — PENDING rows older than a few
+  polls with no `OUTBOX_DELIVERED` lines mean the worker is not
+  claiming; CLAIMED rows with `claimed_until` in the past are
+  reclaimed automatically on the next poll (that is the lease
+  working, not a fault).
+- **What FAILED means:** an event failed delivery 5 times. It is
+  never deleted — it is the audit trail of what was owed. Each one
+  logs `OUTBOX_FAILED ... operator attention required` at ERROR.
+  Fix the cause, then requeue by hand: `UPDATE outbox_events SET
+  status='PENDING', attempt_count=0, claimed_by=NULL,
+  claimed_until=NULL, processed_at=NULL WHERE id='<uuid>'`. Do not
+  delete the row, and do not mark it DONE by hand: DONE claims a
+  delivery happened.
+- **Stopping the worker without stopping the app:** set
+  `ledgerflow.outbox.enabled=false` and restart. Financial commands
+  keep working — they only write PENDING rows.
+- **Duplicate deliveries are expected, rarely:** delivery is
+  at-least-once, so a reclaimed event may log a second
+  `OUTBOX_DELIVERED` line with the same event id. Dedupe on the
+  event id, never on the log line count.
 
 ## Degraded mode (pool exhaustion, Phase 3)
 - Hikari: `maximum-pool-size: 10`, `minimum-idle: 2`,

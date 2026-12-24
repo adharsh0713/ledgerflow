@@ -11,11 +11,13 @@
 - **Settlement preview and payout endpoints have no console UI yet.**
   They are API-only in Phase 2; the console still offers create +
   lookup for settlements.
-- **Outbox is write-only.** `outbox_events` is written in the same
-  transaction as capture/refund/settlement/import, but no worker reads
-  it yet, so no notifications or exports are produced from it. The
-  claim/lease protocol for the future worker is defined in
-  docs/OUTBOX.md.
+- **Outbox delivery is a log line.** The
+  worker polls every 30 s and drains `outbox_events` to DONE; v1
+  delivery is one structured `OUTBOX_DELIVERED` log line per event
+  (no notification or export consumer exists yet — the log line is
+  the delivery record, not a sent notification). FAILED events after
+  5 attempts need operator attention; see the runbook in
+  `docs/OPERATIONS.md` and the protocol in `docs/OUTBOX.md`.
 - **Demo auth credentials are seeded.** Auth is DB-backed with cookie
   sessions and CSRF (Phase 1), but the demo users (`operator`,
   `auditor`, `merchant`) still exist with demo passwords in the

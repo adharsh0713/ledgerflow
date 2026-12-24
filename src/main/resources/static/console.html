@@ -158,7 +158,21 @@
             <button class="btn btn-secondary" type="submit">Look up</button>
           </form>
         </div>
+        <div class="card">
+          <h3 class="title-2">Preview a settlement</h3>
+          <p class="body-3 muted">See what a settlement would include, without creating one. A preview creates nothing and posts nothing.</p>
+          <form id="settlement-preview-form" novalidate>
+            <label class="field"><span class="field-label">Merchant</span>
+              <select id="s-preview-merchant" required></select></label>
+            <label class="field"><span class="field-label">Period start</span>
+              <input id="s-preview-start" type="date" required></label>
+            <label class="field"><span class="field-label">Period end</span>
+              <input id="s-preview-end" type="date" required></label>
+            <button class="btn btn-secondary" type="submit" id="s-preview-submit">Run preview</button>
+          </form>
+        </div>
       </div>
+      <div id="preview-view"></div>
       <div id="settlement-view"></div>
     </section>
 

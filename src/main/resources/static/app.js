@@ -170,7 +170,7 @@
       CREATED: 'chip-gray', AUTHORIZED: 'chip-blue', CAPTURED: 'chip-green',
       PARTIALLY_REFUNDED: 'chip-amber', REFUNDED: 'chip-purple', VOIDED: 'chip-gray',
       FAILED: 'chip-red', COMPLETED: 'chip-green', OPEN: 'chip-red', RESOLVED: 'chip-green',
-      PENDING: 'chip-amber', APPROVED: 'chip-green', REJECTED: 'chip-red',
+      PENDING: 'chip-amber', SUCCEEDED: 'chip-green', APPROVED: 'chip-green', REJECTED: 'chip-red',
       ACTIVE: 'chip-green', SUSPENDED: 'chip-amber', DISABLED: 'chip-gray', REVOKED: 'chip-gray'
     };
     return '<span class="chip ' + (map[status] || 'chip-gray') + '">' + esc(status) + '</span>';
@@ -238,7 +238,7 @@
     var options = list.map(function (m) {
       return '<option value="' + esc(m.id) + '">' + esc(m.name) + ' (' + esc(m.merchantCode) + ')</option>';
     }).join('');
-    ['p-merchant', 's-merchant', 'ledger-merchant'].forEach(function (id) {
+    ['p-merchant', 's-merchant', 's-preview-merchant', 'ledger-merchant'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.innerHTML = options || '<option value="">No merchants available</option>';
     });
@@ -789,7 +789,100 @@
       '<dt>Net payable</dt><dd>' + rupees(s.netPayablePaise) + '</dd>' +
       '<dt>Items</dt><dd>' + s.itemCount + '</dd></dl></div>' +
       (items ? tableHtml(['Payment', 'Gross', 'Fee', 'Refund', 'Net'], items) :
-        emptyState('No items in this settlement', 'The period had no captured payments waiting to settle.'));
+        emptyState('No items in this settlement', 'The period had no captured payments waiting to settle.')) +
+      '<div id="payout-view"></div>';
+    loadPayouts(s);
+  }
+
+  function renderPreview(p) {
+    var box = document.getElementById('preview-view');
+    if (!box) return;
+    var items = (p.items || []).map(function (item) {
+      return '<tr><td class="mono">' + esc(item.merchantReference) + '</td><td class="num">' + rupees(item.grossAmountPaise) +
+        '</td><td class="num">' + rupees(item.feeAmountPaise) + '</td><td class="num">' + rupees(item.refundAmountPaise) +
+        '</td><td class="num">' + rupees(item.netPayablePaise) + '</td></tr>';
+    }).join('');
+    box.innerHTML = '<div class="card space-bottom"><h3 class="title-2">Settlement preview — nothing created</h3>' +
+      '<dl class="kv"><dt>Merchant</dt><dd>' + esc(merchantName(p.merchantId)) + '</dd>' +
+      '<dt>Period</dt><dd>' + esc(p.periodStart) + ' to ' + esc(p.periodEnd) + '</dd>' +
+      '<dt>Cutoff</dt><dd>' + esc(p.cutoffAt) + ' (' + esc(p.cutoffTimezone) + ', ' + esc(p.cutoffPolicy) + ')</dd>' +
+      '<dt>Gross</dt><dd>' + rupees(p.grossAmountPaise) + '</dd>' +
+      '<dt>Fees</dt><dd>' + rupees(p.feeAmountPaise) + '</dd>' +
+      '<dt>Refunds</dt><dd>' + rupees(p.refundAmountPaise) + '</dd>' +
+      '<dt>Net payable</dt><dd>' + rupees(p.netPayablePaise) + '</dd>' +
+      '<dt>Items</dt><dd>' + p.itemCount + '</dd></dl></div>' +
+      (items ? tableHtml(['Payment', 'Gross', 'Fee', 'Refund', 'Net'], items) :
+        emptyState('Nothing would settle in this period', 'No captured payments are waiting to settle for this merchant in the period.'));
+  }
+
+  /* Payout attempts for a settlement, oldest first. The list is readable
+     by every role that can read settlements; triggering an attempt needs
+     settlements.process and abandoning one needs settlements.cancel —
+     the server enforces both, the UI only hides what it would reject. */
+  function loadPayouts(batch) {
+    var box = document.getElementById('payout-view');
+    if (!box) return;
+    box.innerHTML = '<div class="empty"><p class="caption-2">Loading payout attempts…</p></div>';
+    api('/settlements/' + encodeURIComponent(batch.id) + '/payouts')
+      .then(function (attempts) {
+        var list = attempts || [];
+        var rows = list.map(function (a) {
+          return '<tr><td>' + a.attemptNumber + '</td><td>' + statusChip(a.status) +
+            '</td><td class="num">' + rupees(a.amountPaise) + '</td><td>' + esc(a.failureReason || '—') +
+            '</td><td>' + esc(a.createdAt || '') + '</td></tr>';
+        }).join('');
+        var table = list.length ? tableHtml(['Attempt', 'Status', 'Amount', 'Failure reason', 'Created'], rows)
+          : emptyState('No payout attempts yet', 'Trigger a payout attempt below to pay this settlement out.');
+        var actions = '';
+        if (batch.status === 'COMPLETED' && hasPerm('settlements.process')) {
+          actions = '<div class="card space-top"><h3 class="title-2">Trigger a payout attempt</h3>' +
+            '<p class="body-3 muted">Payouts are simulated: no real money moves. A succeeded attempt posts the payout once; a failed attempt can be retried with a new attempt.</p>' +
+            '<form id="payout-form" novalidate>' +
+            '<label class="field-inline"><input type="checkbox" id="payout-simulate-failure"> ' +
+            'Simulate failure (test only — the simulated processor fails this attempt)</label>' +
+            '<button class="btn btn-primary" type="submit" id="payout-submit">Trigger payout attempt</button></form></div>';
+        }
+        var succeeded = list.some(function (a) { return a.status === 'SUCCEEDED'; });
+        var failed = list.some(function (a) { return a.status === 'FAILED'; });
+        if (batch.status === 'COMPLETED' && failed && !succeeded && hasPerm('settlements.cancel')) {
+          actions += '<div class="card space-top"><h3 class="title-2">Abandon payout</h3>' +
+            '<p class="body-3 muted">Marks the settlement FAILED. Only possible after a failed attempt and with no succeeded attempt; FAILED is terminal.</p>' +
+            '<button class="btn btn-ghost" type="button" id="payout-abandon-btn">Abandon payout</button></div>';
+        }
+        box.innerHTML = '<h3 class="title-2 section-sub">Payout attempts</h3>' + table + actions;
+        var payoutForm = document.getElementById('payout-form');
+        if (payoutForm) payoutForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (!hasPerm('settlements.process')) { showError('Your role cannot trigger payout attempts.'); return; }
+          var btn = document.getElementById('payout-submit');
+          var simulate = !!document.getElementById('payout-simulate-failure').checked;
+          setBusy(btn, true, 'Triggering…');
+          api('/settlements/' + encodeURIComponent(batch.id) + '/payouts', {
+            method: 'POST',
+            idempotencyKey: randomKey('payout-'),
+            json: { simulateFailure: simulate }
+          }).then(function (a) {
+            showNote('Payout attempt ' + a.attemptNumber + ' ' + a.status.toLowerCase() + ' (' + rupees(a.amountPaise) + ').');
+            return api('/settlements/' + encodeURIComponent(batch.id));
+          }).then(renderSettlement)
+            .catch(function (err) { showError(err.message); })
+            .finally(function () { setBusy(btn, false); });
+        });
+        var abandonBtn = document.getElementById('payout-abandon-btn');
+        if (abandonBtn) abandonBtn.addEventListener('click', function () {
+          if (!hasPerm('settlements.cancel')) { showError('Your role cannot abandon payouts.'); return; }
+          if (!confirm('Abandon the payout for this settlement? The settlement becomes FAILED and no further payout attempts are accepted.')) return;
+          setBusy(abandonBtn, true, 'Abandoning…');
+          api('/settlements/' + encodeURIComponent(batch.id) + '/payouts/abandon', { method: 'POST', json: {} })
+            .then(function (s) {
+              showNote('Settlement ' + s.batchRef + ' marked FAILED.');
+              renderSettlement(s);
+            })
+            .catch(function (err) { showError(err.message); })
+            .finally(function () { setBusy(abandonBtn, false); });
+        });
+      })
+      .catch(function (err) { showError(err.message); });
   }
 
   /* ---------- reconcile ---------- */
@@ -1324,6 +1417,26 @@
       api('/settlements/' + encodeURIComponent(id))
         .then(renderSettlement)
         .catch(function (err) { showError(err.message); });
+    });
+
+    var previewForm = document.getElementById('settlement-preview-form');
+    if (previewForm) previewForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (!hasPerm('settlements.read')) { showError('Your role cannot preview settlements.'); return; }
+      var merchantId = document.getElementById('s-preview-merchant').value;
+      var start = document.getElementById('s-preview-start').value;
+      var end = document.getElementById('s-preview-end').value;
+      if (!merchantId || !start || !end) { showError('Pick a merchant and a period.'); return; }
+      var btn = document.getElementById('s-preview-submit');
+      setBusy(btn, true, 'Previewing…');
+      api('/settlements/preview', {
+        method: 'POST',
+        json: { merchantId: merchantId, periodStart: start, periodEnd: end }
+      }).then(function (p) {
+        renderPreview(p);
+        showNote('Preview ready: ' + p.itemCount + ' item(s), net payable ' + rupees(p.netPayablePaise) + '. Nothing was created.');
+      }).catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(btn, false); });
     });
 
     var importForm = document.getElementById('import-form');

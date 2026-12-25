@@ -74,36 +74,21 @@ public class GlobalExceptionHandler {
      * exception, or as a SQLTransientConnectionException. Only that cause
      * chain maps to 503 — any other CannotCreateTransactionException is
      * still a 500, so a real bug is not disguised as degradation.
+     * Detection, code and message live in
+     * {@link PoolExhaustionDetector}, shared with the filter path
+     * , so the two paths cannot drift apart.
      * Documented in docs/OPERATIONS.md.
      */
     @ExceptionHandler({org.springframework.transaction.CannotCreateTransactionException.class,
                        java.sql.SQLTransientConnectionException.class})
     public ResponseEntity<Map<String, Object>> handlePoolExhaustion(RuntimeException ex, WebRequest req) {
-        if (isPoolExhaustion(ex)) {
+        if (PoolExhaustionDetector.isPoolExhaustion(ex)) {
             return body(HttpStatus.SERVICE_UNAVAILABLE,
-                "Service temporarily unavailable: the database connection pool is exhausted; retry shortly",
-                "POOL_EXHAUSTED", req);
+                PoolExhaustionDetector.MESSAGE,
+                PoolExhaustionDetector.CODE, req);
         }
         return body(HttpStatus.INTERNAL_SERVER_ERROR,
             "An unexpected error occurred. Please try again later.", req);
-    }
-
-    private static boolean isPoolExhaustion(Throwable ex) {
-        for (Throwable t = ex; t != null; t = t.getCause()) {
-            if (t instanceof java.sql.SQLTransientConnectionException
-                    || t instanceof java.sql.SQLNonTransientConnectionException
-                    || t instanceof com.zaxxer.hikari.pool.HikariPool.PoolInitializationException) {
-                return true;
-            }
-            String msg = t.getMessage();
-            if (msg != null && (msg.contains("Connection is not available")
-                    || msg.contains("Unable to acquire JDBC Connection")
-                    || msg.contains("Connection timed out")
-                    || msg.contains("Timeout after"))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -159,6 +144,24 @@ public class GlobalExceptionHandler {
             MaxUploadSizeExceededException ex, WebRequest req) {
         return body(HttpStatus.PAYLOAD_TOO_LARGE,
             "Upload too large: the maximum statement file size is 20 MB", "UPLOAD_TOO_LARGE", req);
+    }
+
+    /**
+     * a JSON body over the 1 MB cap (default;
+     * {@code ledgerflow.http.max-json-body-size}) is a 413, not a
+     * 500. The filter writes this same code and message directly
+     * (a filter runs before the DispatcherServlet, so this advice
+     * cannot catch what it throws); this mapping is the canonical
+     * definition for any non-filter throw site. Distinct code from
+     * the upload cap ({@code UPLOAD_TOO_LARGE}) so a client can tell
+     * which limit it hit: this one is the JSON body, that one is the
+     * multipart statement file.
+     */
+    @ExceptionHandler(RequestBodyTooLargeException.class)
+    public ResponseEntity<Map<String, Object>> handleRequestBodyTooLarge(
+            RequestBodyTooLargeException ex, WebRequest req) {
+        return body(HttpStatus.PAYLOAD_TOO_LARGE,
+            ex.getMessage(), RequestBodyTooLargeException.CODE, req);
     }
 
     @ExceptionHandler(MultipartException.class)

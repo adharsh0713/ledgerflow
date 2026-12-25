@@ -137,6 +137,20 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void oversizeJsonBodyIs413Not500() {
+        // a JSON body over the 1 MB cap is a 413
+        // with its own code, distinct from the upload cap's
+        // UPLOAD_TOO_LARGE so a client can tell which limit it hit.
+        ResponseEntity<Map<String, Object>> res = handler.handleRequestBodyTooLarge(
+            new RequestBodyTooLargeException(1024 * 1024), request());
+        assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, res.getStatusCode());
+        assertEquals(413, res.getBody().get("status"));
+        assertEquals("REQUEST_BODY_TOO_LARGE", res.getBody().get("code"));
+        assertTrue(res.getBody().get("message").toString().contains("limited to 1 MB"));
+        assertCorrelationId(res);
+    }
+
+    @Test
     void malformedMultipartIs400Not500() {
         ResponseEntity<Map<String, Object>> res = handler.handleMultipart(
             new MultipartException("Current request is not a multipart request"), request());

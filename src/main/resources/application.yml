@@ -61,6 +61,15 @@ spring:
     validate-on-migrate: true
 
 ledgerflow:
+  http:
+    # Follow-up Item 4: cap on API JSON request bodies. Spring MVC
+    # has no built-in JSON body limit, so JsonRequestBodySizeFilter
+    # enforces it (413 REQUEST_BODY_TOO_LARGE over the cap). 1 MB:
+    # the largest legitimate JSON body is a few KB (largest bounded
+    # string field is 2,000 chars; see the filter javadoc), so 1 MB
+    # is ~250x headroom and far below anything abusive. Multipart
+    # uploads keep their separate 20 MB cap above.
+    max-json-body-size: 1MB
   reconciliation:
     date-tolerance-days: 2        # statement value_date may differ by +/- 2 days
   outbox:

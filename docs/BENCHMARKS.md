@@ -221,7 +221,10 @@ second iteration on). Session-authenticated writes also need the
   through to a 401 with an empty body, because the filter swallows
   the exception; only failures past the filter reach the 503
   handler. All 16 shared one session cookie under 200-way
-  concurrency.
+  concurrency. **Fixed**: the
+  session, API-credential and CSRF filters now write the same 503
+  `POOL_EXHAUSTED` from the filter itself — this paragraph is the
+  historical Phase 3 measurement, not the current behaviour.
 - Do not set the pool to 1: Flyway and the EntityManagerFactory
   contend for the single connection at startup and the app fails to
   boot (measured).

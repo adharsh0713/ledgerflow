@@ -3,6 +3,7 @@ package com.ledgerflow.config;
 import com.ledgerflow.security.ApiCredentialAuthenticationFilter;
 import com.ledgerflow.security.BasicAuthFailureAuditEntryPoint;
 import com.ledgerflow.security.CsrfCheckFilter;
+import com.ledgerflow.security.JsonRequestBodySizeFilter;
 import com.ledgerflow.security.SessionAuthenticationFilter;
 import com.ledgerflow.security.TenantContextFilter;
 import org.springframework.context.annotation.Bean;
@@ -46,6 +47,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
+            JsonRequestBodySizeFilter jsonBodySizeFilter,
             SessionAuthenticationFilter sessionFilter,
             ApiCredentialAuthenticationFilter apiCredentialFilter,
             TenantContextFilter tenantContextFilter,
@@ -65,6 +67,10 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/**").authenticated()
                 .anyRequest().denyAll())
             .httpBasic(b -> b.authenticationEntryPoint(basicAuthFailureAuditEntryPoint))
+            // first among the application's own
+            // filters, before any auth work, so an oversized JSON
+            // body fails fast with 413.
+            .addFilterBefore(jsonBodySizeFilter, BasicAuthenticationFilter.class)
             .addFilterBefore(apiCredentialFilter, BasicAuthenticationFilter.class)
             .addFilterBefore(sessionFilter, BasicAuthenticationFilter.class)
             .addFilterAfter(tenantContextFilter, BasicAuthenticationFilter.class)

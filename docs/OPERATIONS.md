@@ -19,6 +19,7 @@ bash demo/demo.sh        # end-to-end demo
 | Hikari `maximum-pool-size` / `minimum-idle` / `connection-timeout` | 10 / 2 / 5000 ms | see Degraded mode below; do not set the pool to 1 (breaks startup) |
 | Hibernate JDBC batching | `batch_size: 50`, `order_inserts`, `order_updates`, `batch_versioned_data` | batched import inserts (Phase 3) |
 | Multipart `max-file-size` / `max-request-size` | 20 MB / 20 MB | a 100k-row statement CSV is ~12 MB (Phase 3) |
+| `ledgerflow.http.max-json-body-size` | 1 MB | JSON bodies on `/api/v1/**` over the cap → 413 `REQUEST_BODY_TOO_LARGE`; multipart uploads keep their separate 20 MB cap |
 
 ## Health & verification
 - Flyway migrates on startup; a failed migration stops the app (fail fast).
@@ -85,10 +86,42 @@ bash demo/demo.sh        # end-to-end demo
   exhausted; retry shortly". Any other transaction-creation failure
   is still a 500. Verified live 2026-12-06: 200 concurrent ledger
   requests against a 2-connection pool returned 149×200 and
-  35×503 `POOL_EXHAUSTED` (plus 16×401 from the session filter —
-  see LIMITATIONS.md). Do **not** set the pool to 1: Flyway and the
-  EntityManagerFactory contend for the single connection at startup
-  and the app fails to boot (measured 2026-12-06).
+  35×503 `POOL_EXHAUSTED` (plus 16×401 from the session filter;
+  that gap is fixed, below). Do **not** set the pool to 1: Flyway
+  and the EntityManagerFactory contend for the single connection at
+  startup and the app fails to boot (measured 2026-12-06).
+- **Filter path:** a filter runs before the DispatcherServlet, so
+  `@RestControllerAdvice` cannot catch what a filter throws: pool
+  exhaustion inside a filter gets the same 503 from the filter
+  itself, in the identical error shape (same code, message and
+  `X-Correlation-Id` header). Detection, code and message live in
+  one shared helper (`exception/PoolExhaustionDetector`), used by
+  the handler and by all three filters that do DB work on the
+  request path: `SessionAuthenticationFilter` (session lookup and
+  user load: the Phase 3 16×401, a pool-exhausted user load used
+  to be swallowed and fall through to Basic auth / 401),
+  `ApiCredentialAuthenticationFilter` (credential lookup) and
+  `CsrfCheckFilter` (session reload for the token comparison). A
+  genuinely missing, expired, revoked or invalid session or
+  credential still falls through to 401, and a missing/invalid
+  CSRF token is still a 403: only the pool-exhaustion cause chain
+  is a 503. The `lastSeenAt` / `lastUsedAt` timestamp writes in
+  the session and credential filters are best-effort: a failure on
+  them (including pool exhaustion) never fails an
+  already-authenticated request. HTTP Basic auth is Spring's own
+  filter, not ours, so a pool failure inside a Basic user-load is
+  not covered by this fix (residual gap, see LIMITATIONS.md).
+- A **413** is one of two caps; tell them apart by the `code`:
+  `REQUEST_BODY_TOO_LARGE` is the 1 MB JSON body cap (POST/PUT/PATCH
+  with a JSON body on `/api/v1/**`, enforced by
+  `JsonRequestBodySizeFilter` before auth, so it can also appear on
+  unauthenticated requests); `UPLOAD_TOO_LARGE` is the 20 MB
+  multipart statement-file cap. A body-cap 413 means the client
+  sent a JSON body over 1 MB: the largest legitimate body is a few
+  KB, so check the client for a runaway payload or a file
+  mistakenly sent as JSON before touching the limit; raising
+  `ledgerflow.http.max-json-body-size` is the escape hatch, not
+  the first step.
 - What to do when 503s appear: check `pg_stat_activity` for long
   transactions and for connection leaks; the pool is small on purpose
   (free-tier Neon). Do not raise `maximum-pool-size` above what the

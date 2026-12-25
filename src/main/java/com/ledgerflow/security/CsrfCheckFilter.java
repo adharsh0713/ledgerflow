@@ -1,6 +1,7 @@
 package com.ledgerflow.security;
 
 import com.ledgerflow.domain.UserSession;
+import com.ledgerflow.exception.PoolExhaustionDetector;
 import com.ledgerflow.repository.UserSessionRepository;
 import com.ledgerflow.service.IdempotencyService;
 import jakarta.servlet.FilterChain;
@@ -21,6 +22,12 @@ import java.util.Set;
  * API credential carry no cookie and are exempt (they are not ambient
  * browser credentials). Safe methods and the login/forgot/reset endpoints
  * are exempt.
+ *
+ * <p>when the database connection pool is exhausted
+ * mid-filter (session reload for the token comparison), the filter
+ * writes 503 {@code POOL_EXHAUSTED} in the standard error shape, the
+ * same code and message as the handler path — the exception does not
+ * escape as a 500. A missing or invalid token is still a 403.
  */
 @Component
 public class CsrfCheckFilter extends OncePerRequestFilter {
@@ -48,7 +55,18 @@ public class CsrfCheckFilter extends OncePerRequestFilter {
             String token = request.getHeader("X-CSRF-Token");
             boolean ok = false;
             if (sessionId instanceof java.util.UUID id && token != null && !token.isBlank()) {
-                UserSession session = sessionRepository.findById(id).orElse(null);
+                UserSession session;
+                try {
+                    session = sessionRepository.findById(id).orElse(null);
+                } catch (RuntimeException ex) {
+                    if (PoolExhaustionDetector.isPoolExhaustion(ex)) {
+                        // same 503 as the session
+                        // filter and the handler path.
+                        PoolExhaustionDetector.writeServiceUnavailable(response, path, ex);
+                        return;
+                    }
+                    throw ex;
+                }
                 ok = session != null && session.getCsrfTokenHash() != null
                     && session.getCsrfTokenHash().equals(IdempotencyService.sha256Hex(token));
             }

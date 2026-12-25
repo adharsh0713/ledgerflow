@@ -109,6 +109,21 @@ is still a 500, so a real bug is not disguised as degradation. See
 
 **Upload bounds.** Multipart `max-file-size` / `max-request-size`
 are 20 MB (a 100k-row statement CSV is ~12 MB).
+
+**JSON body-size cap.** JSON request bodies on
+`/api/v1/**` (including `/api/v1/auth/**`) are capped at **1 MB**
+(`ledgerflow.http.max-json-body-size`, default `1MB`). The cap is
+enforced by `JsonRequestBodySizeFilter`, which runs first in the
+security chain: a declared `Content-Length` over the cap is rejected
+without reading a byte, and a chunked/unknown-length body is rejected
+as soon as the read passes the cap, so no more than 1 MB + 1 byte is
+ever buffered. Over the cap: **413** with code
+`REQUEST_BODY_TOO_LARGE` and the standard error shape
+(`correlationId` + `X-Correlation-Id` header). The cap sits ~250x
+above the largest legitimate JSON body (the largest bounded string
+field in any request DTO is 2,000 chars; see the filter javadoc).
+Multipart uploads keep their separate 20 MB cap; GETs, non-JSON
+bodies and the static console are unaffected.
 ```bash
 POST /api/v1/settlements          # OPERATOR, Idempotency-Key supported
 {"merchantId":"<uuid>","periodStart":"2026-12-01","periodEnd":"2026-12-03"}
@@ -203,7 +218,9 @@ statement / invalid timeline cursor, 401 unauthenticated, 403 wrong role,
 Phase 5; they previously fell into the catch-all 500), 409 conflict (invalid transition, duplicate idempotency
 key with a different body, duplicate settlement, refund after settlement,
 idempotency key in progress, second successful payout, payout on a
-FAILED batch, live import already in progress), 413 upload too large,
+FAILED batch, live import already in progress), 413 JSON body too
+large (`REQUEST_BODY_TOO_LARGE`, over the 1 MB cap) or upload too
+large (`UPLOAD_TOO_LARGE`, over the 20 MB multipart cap),
 415 unsupported media type, 422 simulated processor
 failure, 429 rate limited (`RATE_LIMITED`, `Retry-After` header),
 500 generic server error (body carries a correlationId only, never

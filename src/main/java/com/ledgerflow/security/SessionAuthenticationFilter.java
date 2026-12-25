@@ -1,6 +1,7 @@
 package com.ledgerflow.security;
 
 import com.ledgerflow.domain.UserSession;
+import com.ledgerflow.exception.PoolExhaustionDetector;
 import com.ledgerflow.repository.UserSessionRepository;
 import com.ledgerflow.service.IdempotencyService;
 import jakarta.servlet.FilterChain;
@@ -24,6 +25,14 @@ import java.time.Instant;
  * session authenticates nothing and falls through to HTTP Basic.
  * Sets request attributes lf.sessionAuth / lf.sessionId / lf.sessionTenant
  * for the CSRF and tenant-context filters downstream.
+ *
+ * <p>when the database connection pool is exhausted
+ * mid-filter (session lookup or user load), the filter writes 503
+ * {@code POOL_EXHAUSTED} in the standard error shape, the same code
+ * and message as the handler path — it does not fall through to a
+ * 401, and the exception does not escape as a 500. A genuinely
+ * missing, expired, revoked or invalid session still falls through
+ * to HTTP Basic / 401, exactly as before.
  */
 @Component
 public class SessionAuthenticationFilter extends OncePerRequestFilter {
@@ -48,7 +57,20 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
         String rawToken = cookieValue(request, COOKIE_NAME);
         if (rawToken != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             String hash = IdempotencyService.sha256Hex(rawToken);
-            UserSession session = sessionRepository.findByTokenHash(hash).orElse(null);
+            UserSession session;
+            try {
+                session = sessionRepository.findByTokenHash(hash).orElse(null);
+            } catch (RuntimeException ex) {
+                if (PoolExhaustionDetector.isPoolExhaustion(ex)) {
+                    // the pool died mid-filter, before
+                    // the DispatcherServlet, so the handler's 503 cannot
+                    // catch this — write it here, in the same shape.
+                    PoolExhaustionDetector.writeServiceUnavailable(
+                        response, request.getRequestURI(), ex);
+                    return;
+                }
+                throw ex;
+            }
             if (session != null && session.isUsable()) {
                 try {
                     UserDetails principal = userDetailsService.loadUserById(session.getUserId());
@@ -60,10 +82,29 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
                         request.setAttribute(ATTR_SESSION_AUTH, Boolean.TRUE);
                         request.setAttribute(ATTR_SESSION_ID, session.getId());
                         request.setAttribute(ATTR_SESSION_TENANT, session.getCurrentTenantId());
-                        session.setLastSeenAt(Instant.now());
-                        sessionRepository.save(session);
+                        try {
+                            session.setLastSeenAt(Instant.now());
+                            sessionRepository.save(session);
+                        } catch (RuntimeException ignored) {
+                            // Best-effort lastSeenAt write: a failure
+                            // here (including pool exhaustion) must not
+                            // fail an already-authenticated request.
+                        }
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ex) {
+                    if (PoolExhaustionDetector.isPoolExhaustion(ex)) {
+                        // the Phase 3 live case. The
+                        // old code swallowed every failure here, so a
+                        // pool-exhausted user-load fell through to
+                        // Basic auth and came back 401 (16×401 in the
+                        // Phase 3 burst, all sharing one session
+                        // cookie). A pool failure is degradation, not
+                        // a bad session, so it is a 503; anything else
+                        // still falls through to Basic / 401 below.
+                        PoolExhaustionDetector.writeServiceUnavailable(
+                            response, request.getRequestURI(), ex);
+                        return;
+                    }
                     // Unknown / disabled user: fall through to Basic / 401.
                 }
             }

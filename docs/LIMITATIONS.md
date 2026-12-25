@@ -45,17 +45,27 @@
 - **Rate limiting is per JVM instance (Phase 3).** Counters live in
   memory; a restart resets them and each replica counts separately.
   Limits are abuse control, not billing.
-- **Pool-exhaustion 503 does not cover the session filter (Phase 3,
-  known gap).** When the pool is exhausted, a request that fails
-  inside `SessionAuthenticationFilter` (session lookup) falls through
-  to a 401 with an empty body, because the filter swallows the
-  exception; only failures past the filter reach the 503
-  `POOL_EXHAUSTED` handler. Measured live 2026-12-06: 200 concurrent
-  ledger requests against a 2-connection pool returned 149×200,
-  35×503 `POOL_EXHAUSTED`, 16×401 (all 16 shared one session cookie).
-  A future fix should let pool errors propagate as 503 from the
-  filter; not changed in Phase 3 because filter error handling is
-  auth-critical.
+- **Pool-exhaustion 503 did not cover the session filter (Phase 3,
+  known gap, now fixed).** When the pool was exhausted, a request
+  that failed inside `SessionAuthenticationFilter` (session lookup)
+  fell through to a 401 with an empty body, because the filter
+  swallowed the exception; only failures past the filter reached
+  the 503 `POOL_EXHAUSTED` handler. Measured live 2026-12-06: 200
+  concurrent ledger requests against a 2-connection pool returned
+  149×200, 35×503 `POOL_EXHAUSTED`, 16×401 (all 16 shared one
+  session cookie). Fixed: the session, API-credential and CSRF
+  filters now write the same 503 `POOL_EXHAUSTED` from the filter
+  itself, via the shared `PoolExhaustionDetector`; see
+  OPERATIONS.md (Degraded mode). **Residual gap:** HTTP Basic auth
+  is Spring's own filter, so a pool failure inside a Basic
+  user-load is still not a 503 from this fix: Spring's
+  `DaoAuthenticationProvider` wraps any `UserDetailsService`
+  failure in `InternalAuthenticationServiceException`, so it comes
+  back 401 from the entry point, not the 503. Fixing that would
+  mean wrapping `BasicAuthenticationFilter`; Basic clients that
+  poll should log in once and reuse the session cookie instead
+  (also cheaper: Basic re-verifies the BCrypt hash on every
+  request, see below).
 - **Per-request BCrypt cost (Phase 3, measured).** HTTP Basic auth
   re-verifies the BCrypt password hash on every request: 25
   concurrent Basic-auth detail reads measured a median of 2.3 s on
@@ -109,10 +119,11 @@
 - **CORS is still wildcard (Phase 5).** `SecurityConfig` allows
   `List.of("*")` with `allowCredentials=false`. Tighten to the
   artifact site's exact origin before any real use — see EX-3.
-- **No JSON body-size cap (Phase 5).** Uploads are capped at 20 MB
-  (413), but API JSON bodies have no explicit size limit — bounded
-  only by the container. Acceptable for a demo; revisit before real
-  use.
+- **JSON bodies capped at 1 MB.** Uploads are capped at 20 MB
+  (413 `UPLOAD_TOO_LARGE`), and API JSON bodies are capped at 1 MB
+  (413 `REQUEST_BODY_TOO_LARGE`) by `JsonRequestBodySizeFilter`:
+  the cap sits ~250x above the largest legitimate JSON body (a few
+  KB; largest bounded string field is 2,000 chars).
 - **Fixture generator not yet run against a real database (Phase 4,
   open).**
 - **Fixture integration tests are authored, not executed.** The Phase 4

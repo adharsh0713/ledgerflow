@@ -1,6 +1,7 @@
 package com.ledgerflow.security;
 
 import com.ledgerflow.domain.ApiCredential;
+import com.ledgerflow.exception.PoolExhaustionDetector;
 import com.ledgerflow.repository.ApiCredentialRepository;
 import com.ledgerflow.service.IdempotencyService;
 import jakarta.servlet.FilterChain;
@@ -26,6 +27,13 @@ import java.util.List;
  * Basic filter so human Basic logins (operator/auditor/merchant) are
  * unaffected. The artifact site keeps using HTTP Basic with the operator
  * login, which never starts with {@code ak_}.
+ *
+ * <p>when the database connection pool is exhausted
+ * mid-filter (credential lookup), the filter writes 503
+ * {@code POOL_EXHAUSTED} in the standard error shape, the same code
+ * and message as the handler path — the exception does not escape as
+ * a 500. A revoked credential or a wrong secret still authenticates
+ * nothing and falls through, exactly as before.
  */
 @Component
 public class ApiCredentialAuthenticationFilter extends OncePerRequestFilter {
@@ -49,7 +57,19 @@ public class ApiCredentialAuthenticationFilter extends OncePerRequestFilter {
                 String username = colon >= 0 ? decoded.substring(0, colon) : decoded;
                 String secret = colon >= 0 ? decoded.substring(colon + 1) : "";
                 if (username.startsWith("ak_")) {
-                    ApiCredential cred = credentialRepository.findByPublicId(username).orElse(null);
+                    ApiCredential cred;
+                    try {
+                        cred = credentialRepository.findByPublicId(username).orElse(null);
+                    } catch (RuntimeException ex) {
+                        if (PoolExhaustionDetector.isPoolExhaustion(ex)) {
+                            // same 503 as the session
+                            // filter and the handler path.
+                            PoolExhaustionDetector.writeServiceUnavailable(
+                                response, request.getRequestURI(), ex);
+                            return;
+                        }
+                        throw ex;
+                    }
                     if (cred != null && "ACTIVE".equals(cred.getStatus())
                             && IdempotencyService.sha256Hex(secret).equals(cred.getSecretHash())) {
                         List<String> scopes = List.of(cred.getScopes().split(","));
@@ -59,8 +79,15 @@ public class ApiCredentialAuthenticationFilter extends OncePerRequestFilter {
                             new UsernamePasswordAuthenticationToken(
                                 principal, null, principal.getAuthorities());
                         SecurityContextHolder.getContext().setAuthentication(auth);
-                        cred.setLastUsedAt(Instant.now());
-                        credentialRepository.save(cred);
+                        try {
+                            cred.setLastUsedAt(Instant.now());
+                            credentialRepository.save(cred);
+                        } catch (RuntimeException ignored) {
+                            // Best-effort lastUsedAt write, like the
+                            // session filter's lastSeenAt write: a
+                            // failure here must not fail an
+                            // already-authenticated request.
+                        }
                     }
                 }
             } catch (IllegalArgumentException ignored) {

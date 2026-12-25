@@ -55,8 +55,9 @@ current platform.
   user-controlled `Sort`, X.509 auth, CloudFoundry, Artemis). Each
   of those claims was grep-verified against the source at Phase 5.
 - **Compensating controls:** the feature-surface controls above;
-  only `/actuator/health` is exposed; generic 401s; JSON bodies are
-  small known DTOs; multipart uploads capped at 20 MB.
+  only `/actuator/health` is exposed; generic 401s; JSON bodies
+  capped at 1 MB (413 `REQUEST_BODY_TOO_LARGE`); multipart
+  uploads capped at 20 MB.
 - **Owner:** maintainer. **Expiry:** next monthly re-scan
   (2027-01-06) or the Boot 3.4.x evaluation, whichever is first.
   The fix is a minor-line upgrade (Boot 3.4.x / Jackson 2.18.x /

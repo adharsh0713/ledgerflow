@@ -17,6 +17,7 @@
 
   var me = null;            // MeResponse from GET /me
   var csrfToken = null;     // from POST /auth/login; never persisted
+  var mfaChallengeToken = null; // from POST /auth/login when MFA is required; never persisted
   var apiMerchants = null;  // merchant list from GET /merchants
   var currentSection = '';
   var sectionLoaders = {};
@@ -287,6 +288,24 @@
         return data;
       });
     }).then(function (data) {
+      // MFA gate: the password was right, but the
+      // server issued no session — a second factor is still required.
+      // Demo users have MFA off, so their flow is unchanged.
+      if (data && data.mfaRequired) {
+        mfaChallengeToken = data.challengeToken || null;
+        document.getElementById('login-form').hidden = true;
+        var demoBox = document.querySelector('.demo-logins');
+        if (demoBox) demoBox.hidden = true;
+        if (data.enrolmentRequired) {
+          document.getElementById('mfa-enroll-box').hidden = false;
+          startMfaEnrol();
+        } else {
+          document.getElementById('mfa-box').hidden = false;
+          var codeInput = document.getElementById('mfa-code');
+          if (codeInput) codeInput.focus();
+        }
+        return;
+      }
       csrfToken = data.csrfToken || null;
       me = data.me || null;
       window.location.href = '/console.html';
@@ -297,6 +316,116 @@
         errEl.hidden = false;
       }
     }).finally(function () { setBusy(btn, false); });
+  }
+
+  /* ---------- MFA challenge / enrolment on the login page  ---------- */
+
+  function mfaPost(path, json) {
+    return fetch(API + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(json)
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (!res.ok) {
+          var error = new Error((data && data.message) || 'Request failed.');
+          error.status = res.status;
+          throw error;
+        }
+        return data;
+      });
+    });
+  }
+
+  function showMfaLoginError(message) {
+    var errEl = document.getElementById('mfa-error');
+    if (errEl) {
+      // The server answers a wrong/expired challenge with the same
+      // generic message as a bad password; keep it verbatim.
+      errEl.textContent = message;
+      errEl.hidden = false;
+    }
+  }
+
+  function finishMfaLogin(data) {
+    csrfToken = data.csrfToken || null;
+    me = data.me || null;
+    window.location.href = '/console.html';
+  }
+
+  function submitMfaChallenge() {
+    var code = document.getElementById('mfa-code').value.trim();
+    if (!/^\d{6}$/.test(code)) { showMfaLoginError('Enter the 6-digit code from your authenticator app.'); return; }
+    var btn = document.getElementById('mfa-btn');
+    setBusy(btn, true, 'Verifying…');
+    mfaPost('/auth/mfa/challenge', { challengeToken: mfaChallengeToken, code: code })
+      .then(finishMfaLogin)
+      .catch(function (err) { showMfaLoginError(err.message); })
+      .finally(function () { setBusy(btn, false); });
+  }
+
+  function submitMfaRecovery() {
+    var code = document.getElementById('mfa-recovery-code').value.trim().toUpperCase();
+    if (!code) { showMfaLoginError('Enter a recovery code.'); return; }
+    var btn = document.getElementById('mfa-recovery-btn');
+    setBusy(btn, true, 'Verifying…');
+    mfaPost('/auth/mfa/recover', { challengeToken: mfaChallengeToken, recoveryCode: code })
+      .then(function (data) {
+        // A recovery login clears the TOTP enrolment: the console
+        // Security tab will ask for re-enrolment afterwards.
+        finishMfaLogin(data);
+      })
+      .catch(function (err) { showMfaLoginError(err.message); })
+      .finally(function () { setBusy(btn, false); });
+  }
+
+  function startMfaEnrol() {
+    var note = document.getElementById('mfa-enroll-note');
+    mfaPost('/auth/mfa/enroll', { challengeToken: mfaChallengeToken })
+      .then(function (data) {
+        var uriEl = document.getElementById('mfa-enroll-uri');
+        var secretEl = document.getElementById('mfa-enroll-secret');
+        if (uriEl) uriEl.value = data.otpauthUri || '';
+        if (secretEl) secretEl.value = data.secret || '';
+        if (note) note.hidden = true;
+        var codeInput = document.getElementById('mfa-enroll-code');
+        if (codeInput) codeInput.focus();
+      })
+      .catch(function (err) {
+        if (note) {
+          note.textContent = err.message;
+          note.hidden = false;
+        }
+      });
+  }
+
+  function submitMfaEnrolVerify() {
+    var code = document.getElementById('mfa-enroll-code').value.trim();
+    var errEl = document.getElementById('mfa-enroll-error');
+    if (!/^\d{6}$/.test(code)) {
+      if (errEl) { errEl.textContent = 'Enter the 6-digit code from your authenticator app.'; errEl.hidden = false; }
+      return;
+    }
+    var btn = document.getElementById('mfa-enroll-btn');
+    setBusy(btn, true, 'Verifying…');
+    mfaPost('/auth/mfa/verify', { challengeToken: mfaChallengeToken, code: code })
+      .then(function (data) {
+        csrfToken = data.csrfToken || null;
+        me = data.me || null;
+        // Enrolment is complete: show the recovery codes once, then
+        // continue. The codes are never shown again.
+        document.getElementById('mfa-enroll-box').hidden = true;
+        var list = document.getElementById('mfa-recovery-codes');
+        if (list) list.textContent = (data.recoveryCodes || []).join('\n');
+        document.getElementById('mfa-recovery-codes-box').hidden = false;
+      })
+      .catch(function (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
+      })
+      .finally(function () { setBusy(btn, false); });
   }
 
   function initLoginPage() {
@@ -345,6 +474,33 @@
         document.getElementById('login-pass').value = btn.dataset.pass;
         tryLogin(btn.dataset.user, btn.dataset.pass);
       });
+    });
+    // MFA challenge step: shown only when the login
+    // answer says a second factor is required.
+    var mfaForm = document.getElementById('mfa-form');
+    if (mfaForm) mfaForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      submitMfaChallenge();
+    });
+    var mfaRecoveryLink = document.getElementById('mfa-recovery-link');
+    if (mfaRecoveryLink) mfaRecoveryLink.addEventListener('click', function (e) {
+      e.preventDefault();
+      document.getElementById('mfa-recovery-form').hidden = false;
+      mfaRecoveryLink.hidden = true;
+    });
+    var mfaRecoveryForm = document.getElementById('mfa-recovery-form');
+    if (mfaRecoveryForm) mfaRecoveryForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      submitMfaRecovery();
+    });
+    var mfaEnrollForm = document.getElementById('mfa-enroll-form');
+    if (mfaEnrollForm) mfaEnrollForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      submitMfaEnrolVerify();
+    });
+    var mfaCodesDone = document.getElementById('mfa-codes-done');
+    if (mfaCodesDone) mfaCodesDone.addEventListener('click', function () {
+      window.location.href = '/console.html';
     });
     var forgotLink = document.getElementById('forgot-link');
     var forgotBox = document.getElementById('forgot-box');
@@ -434,6 +590,10 @@
     if (hasPerm('reports.read')) tabs.push({ id: 'reports', label: 'Reports' });
     if (hasPerm('audit.read')) tabs.push({ id: 'audit', label: 'Audit Log' });
     if (me && me.platformRoles && me.platformRoles.length) tabs.push({ id: 'platform', label: 'Platform Console' });
+    // Security is per-user, not per-permission: every
+    // signed-in user gets it, including a platform admin with no tenant
+    // membership. That moves the operator tab count from 11 to 12.
+    tabs.push({ id: 'security', label: 'Security' });
     return tabs;
   }
 
@@ -548,6 +708,100 @@
     });
 
     bindSectionForms();
+    bindMfaForms();
+  }
+
+  /* ---------- security: MFA ---------- */
+
+  sectionLoaders.security = function () {
+    var statusEl = document.getElementById('mfa-status');
+    if (!statusEl) return;
+    api('/auth/mfa/status')
+      .then(function (status) {
+        var lines = [];
+        lines.push(status.mfaEnabled
+          ? 'Two-factor authentication is ON for your sign-in.'
+          : 'Two-factor authentication is OFF for your sign-in.');
+        if (status.mfaRequired) {
+          lines.push('Your platform-admin role requires two-factor authentication: '
+            + (status.mfaEnabled ? 'you meet that requirement.' : 'turn it on below.'));
+        }
+        if (status.mfaEnabled) {
+          lines.push('Unused recovery codes: ' + status.recoveryCodesRemaining
+            + '. A recovery code works once; using one signs you in and clears '
+            + 'your authenticator, so you must set it up again afterwards.');
+        }
+        statusEl.innerHTML = lines.map(function (l) { return '<p class="body-3">' + esc(l) + '</p>'; }).join('');
+        var enrollCard = document.getElementById('mfa-enroll-card');
+        var disableCard = document.getElementById('mfa-disable-card');
+        if (enrollCard) enrollCard.hidden = status.mfaEnabled;
+        if (disableCard) disableCard.hidden = !status.mfaEnabled;
+        if (status.mfaEnabled) {
+          var setup = document.getElementById('mfa-setup');
+          if (setup) setup.hidden = true;
+        }
+      })
+      .catch(function (err) { showError(err.message); });
+  };
+
+  function bindMfaForms() {
+    var startBtn = document.getElementById('mfa-start-btn');
+    if (startBtn) startBtn.addEventListener('click', function () {
+      setBusy(startBtn, true, 'Starting…');
+      api('/auth/mfa/enroll', { method: 'POST', json: {} })
+        .then(function (data) {
+          var uriEl = document.getElementById('mfa-uri');
+          var secretEl = document.getElementById('mfa-secret');
+          if (uriEl) uriEl.value = data.otpauthUri || '';
+          if (secretEl) secretEl.value = data.secret || '';
+          document.getElementById('mfa-setup').hidden = false;
+          startBtn.hidden = true;
+          showNote('Add the account to your authenticator app, then enter the 6-digit code to finish.');
+        })
+        .catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(startBtn, false); });
+    });
+
+    var setupForm = document.getElementById('mfa-setup-form');
+    if (setupForm) setupForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var code = document.getElementById('mfa-setup-code').value.trim();
+      if (!/^\d{6}$/.test(code)) { showError('Enter the 6-digit code from your authenticator app.'); return; }
+      var btn = document.getElementById('mfa-setup-verify');
+      setBusy(btn, true, 'Verifying…');
+      api('/auth/mfa/verify', { method: 'POST', json: { code: code } })
+        .then(function (data) {
+          var list = document.getElementById('mfa-setup-codes');
+          if (list) list.textContent = (data.recoveryCodes || []).join('\n');
+          document.getElementById('mfa-setup-codes-box').hidden = false;
+          document.getElementById('mfa-setup').hidden = true;
+          showNote('Two-factor authentication is on. Save the recovery codes above — they are shown only once.');
+          sectionLoaders.security();
+        })
+        .catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(btn, false); });
+    });
+
+    var disableForm = document.getElementById('mfa-disable-form');
+    if (disableForm) disableForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var password = document.getElementById('mfa-disable-pass').value;
+      var code = document.getElementById('mfa-disable-code').value.trim();
+      if (!password || !/^\d{6}$/.test(code)) {
+        showError('Enter your password and the current 6-digit code.');
+        return;
+      }
+      var btn = document.getElementById('mfa-disable-btn');
+      setBusy(btn, true, 'Disabling…');
+      api('/auth/mfa/disable', { method: 'POST', json: { password: password, code: code } })
+        .then(function () {
+          e.target.reset();
+          showNote('Two-factor authentication is off.');
+          sectionLoaders.security();
+        })
+        .catch(function (err) { showError(err.message); })
+        .finally(function () { setBusy(btn, false); });
+    });
   }
 
   /* ---------- overview ---------- */

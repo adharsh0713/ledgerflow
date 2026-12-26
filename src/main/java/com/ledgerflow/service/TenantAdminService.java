@@ -16,6 +16,7 @@ import com.ledgerflow.dto.AuthDtos.MemberView;
 import com.ledgerflow.dto.AuthDtos.PlanView;
 import com.ledgerflow.dto.AuthDtos.TenantResponse;
 import com.ledgerflow.exception.ApiException;
+import com.ledgerflow.mail.MailService;
 import com.ledgerflow.repository.ApiCredentialRepository;
 import com.ledgerflow.repository.AppUserRepository;
 import com.ledgerflow.repository.LedgerAccountRepository;
@@ -49,6 +50,9 @@ import java.util.UUID;
 @Service
 public class TenantAdminService {
 
+    private static final org.slf4j.Logger log =
+        org.slf4j.LoggerFactory.getLogger(TenantAdminService.class);
+
     private static final Duration INVITATION_TTL = Duration.ofDays(7);
     private static final List<String> ASSIGNABLE_BY_ADMIN = List.of(
         "TENANT_ADMIN", "OPERATIONS_MANAGER", "OPERATIONS_OPERATOR",
@@ -71,6 +75,7 @@ public class TenantAdminService {
     private final AuditService auditService;
     private final AuthService authService;
     private final PasswordEncoder passwordEncoder;
+    private final MailService mailService;
 
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
@@ -88,7 +93,8 @@ public class TenantAdminService {
                               AuthorizationService authz,
                               AuditService auditService,
                               AuthService authService,
-                              PasswordEncoder passwordEncoder) {
+                              PasswordEncoder passwordEncoder,
+                              MailService mailService) {
         this.tenantRepository = tenantRepository;
         this.membershipRepository = membershipRepository;
         this.invitationRepository = invitationRepository;
@@ -103,6 +109,7 @@ public class TenantAdminService {
         this.auditService = auditService;
         this.authService = authService;
         this.passwordEncoder = passwordEncoder;
+        this.mailService = mailService;
     }
 
     // ------------------------------------------------------------- tenants
@@ -285,8 +292,26 @@ public class TenantAdminService {
         invitation = invitationRepository.save(invitation);
         auditService.logRich("MEMBER_INVITED", "TenantInvitation", invitation.getId().toString(),
             "Invited " + email + " as " + role, tenantId, "SUCCESS", null, null);
+        // The invitation is emailed via the configured provider (log
+        // by default, SMTP when configured). Sending is best-effort —
+        // a mail failure never fails the invite, and the response
+        // still carries the accept link so the inviter can deliver it
+        // by hand. (MailService already swallows provider failures;
+        // this guard holds the contract even if a MailService
+        // implementation throws.)
+        sendInvitationEmailBestEffort(invitation.getEmail(), rawToken);
         return new InvitationCreated(toInvitationView(invitation),
-            "/accept-invitation/" + rawToken);
+            mailService.invitationAcceptLink(rawToken));
+    }
+
+    /** Best-effort invitation send shared by invite() and resend(). */
+    private void sendInvitationEmailBestEffort(String email, String rawToken) {
+        try {
+            mailService.sendInvitationEmail(email, rawToken);
+        } catch (RuntimeException e) {
+            log.warn("MAIL_SEND_FAILED template=invitation to={} error={}",
+                email, e.getClass().getSimpleName());
+        }
     }
 
     @Transactional(readOnly = true)
@@ -313,8 +338,12 @@ public class TenantAdminService {
         invitation = invitationRepository.save(invitation);
         auditService.logRich("INVITATION_RESENT", "TenantInvitation", invitationId.toString(),
             "Invitation resent to " + invitation.getEmail(), tenantId, "SUCCESS", null, null);
+        // Resend emails the new link (same best-effort rule as invite
+        // — the old token is already replaced above, so the emailed
+        // link is the only live one).
+        sendInvitationEmailBestEffort(invitation.getEmail(), rawToken);
         return new InvitationCreated(toInvitationView(invitation),
-            "/accept-invitation/" + rawToken);
+            mailService.invitationAcceptLink(rawToken));
     }
 
     @Transactional

@@ -15,3 +15,9 @@ demo/demo.sh:curl-auth-user:78
 # the first demo script commit, demo/demo.sh line 72. Found by the
 # first full-history scan in CI, 2026-12-22.
 b2fc7dd5018a3b777d9a3a907565c9f71ac13946:demo/demo.sh:curl-auth-user:72
+
+# Accepted 2026-12-26 (first CI scan of the MFA slice): the RFC 6238
+# Appendix B test secret (ASCII "12345678901234567890", Base32 in the
+# test) is public test-vector data, not a credential. Flagged by
+# generic-api-key; permanent ignore.
+src/test/java/com/ledgerflow/security/TotpServiceTest.java:generic-api-key:30

@@ -69,6 +69,28 @@ ledgerflow:
   # enrols users must configure the key first — see docs/OPERATIONS.md.
   # The key is read by
   # TotpSecretEncryption via @Value, never hard-coded.
+  mail:
+    # Password-reset and invitation emails go through the configured
+    # provider. `log` (default) records MAIL_SEND lines
+    # (recipient/subject/template only — never the token or the link)
+    # and sends nothing; `smtp` sends via real SMTP. Every SMTP
+    # setting comes from an environment variable — never hard-coded,
+    # never committed. If provider=smtp is selected but a required
+    # setting is missing, the app fails fast at startup naming the
+    # missing setting (it never silently falls back to log).
+    # base-url builds the links in the emails and in the invitation
+    # response; it must be an absolute http(s) URL. A local run sets
+    # LEDGERFLOW_MAIL_BASE_URL to e.g. http://localhost:8080 for
+    # working links.
+    provider: ${LEDGERFLOW_MAIL_PROVIDER:log}
+    base-url: ${LEDGERFLOW_MAIL_BASE_URL:https://ledgerflow.antideploy.app}
+    smtp:
+      host: ${LEDGERFLOW_MAIL_SMTP_HOST:}
+      port: ${LEDGERFLOW_MAIL_SMTP_PORT:587}
+      username: ${LEDGERFLOW_MAIL_SMTP_USERNAME:}
+      password: ${LEDGERFLOW_MAIL_SMTP_PASSWORD:}
+      from: ${LEDGERFLOW_MAIL_SMTP_FROM:}
+      tls: ${LEDGERFLOW_MAIL_SMTP_TLS:true}
   http:
     # Follow-up Item 4: cap on API JSON request bodies. Spring MVC
     # has no built-in JSON body limit, so JsonRequestBodySizeFilter

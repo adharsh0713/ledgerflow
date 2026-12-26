@@ -67,6 +67,14 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
+        <!-- Email provider: JavaMailSender for the SMTP provider.
+             spring-boot-starter-mail (Boot-managed) pulls
+             spring-boot-mail, spring-context-support, jakarta.mail-api
+             and Eclipse Angus Mail. See docs/SUPPLY_CHAIN.md. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
         <dependency>
             <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>

@@ -173,3 +173,16 @@ versions, down from 71 on Boot 3.3.13. EX-1 in
 `docs/SECURITY_SCAN_EXCEPTIONS.md` is closed by this upgrade; the
 other exceptions are unaffected. A clean scan is a point-in-time
 result: keep the monthly and per-change re-scan cadence.
+
+## Email provider dependency — 2026-12-26
+
+Adding `spring-boot-starter-mail` (Boot-managed, 4.2.1) for the SMTP
+provider brought in `spring-boot-mail` 4.2.1,
+`spring-context-support` 7.1.1, `jakarta.mail-api` 2.1.5 and
+Eclipse Angus Mail (`angus-mail` 2.0.5). Re-scan 2026-12-26
+(`bash scripts/scan-dependencies.sh`): 151 components resolved,
+SBOM regenerated, **0 OSV records** for the pinned versions. The
+sender is built by hand with
+`mail.smtp.ssl.checkserveridentity=true` whenever TLS is on and
+Boot's mail auto-configuration is excluded (GHSA-9wxp-w4px-32vh —
+see `docs/SECURITY.md`).

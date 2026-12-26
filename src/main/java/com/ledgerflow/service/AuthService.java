@@ -6,6 +6,7 @@ import com.ledgerflow.domain.PasswordResetToken;
 import com.ledgerflow.domain.TenantMembership;
 import com.ledgerflow.domain.UserSession;
 import com.ledgerflow.dto.AuthDtos.LoginResponse;
+import com.ledgerflow.mail.MailService;
 import com.ledgerflow.dto.AuthDtos.MeResponse;
 import com.ledgerflow.dto.AuthDtos.SessionView;
 import com.ledgerflow.dto.AuthDtos.WorkspaceView;
@@ -48,7 +49,10 @@ import java.util.UUID;
  *       SHA-256 hash is stored; absolute expiry 12h. Logout revokes the
  *       session; disablement / password reset revoke ALL sessions.</li>
  *   <li>Password reset via single-use, 1-hour, hash-only tokens; a
- *       completed reset revokes all sessions.</li>
+ *       completed reset revokes all sessions. The reset link is
+ *       emailed via the configured mail provider (log by default,
+ *       SMTP when configured); the endpoint always returns 200
+ *       whether or not the account exists.</li>
  *   <li>Rate limiting: 5 failed logins per (email, IP) in 15 minutes lock
  *       that key out; the account is also locked in the DB.</li>
  *   <li>MFA gate: after the password check, a user
@@ -63,6 +67,9 @@ import java.util.UUID;
  */
 @Service
 public class AuthService {
+
+    private static final org.slf4j.Logger log =
+        org.slf4j.LoggerFactory.getLogger(AuthService.class);
 
     public static final String SESSION_COOKIE = "LF_SESSION";
     public static final Duration SESSION_TTL = Duration.ofHours(12);
@@ -79,6 +86,7 @@ public class AuthService {
     private final AuditService auditService;
     private final PlatformUserRoleRepository platformRoleRepository;
     private final MfaChallengeRepository challengeRepository;
+    private final MailService mailService;
 
     public AuthService(AppUserRepository userRepository,
                        TenantMembershipRepository membershipRepository,
@@ -90,7 +98,8 @@ public class AuthService {
                        LoginRateLimiter rateLimiter,
                        AuditService auditService,
                        PlatformUserRoleRepository platformRoleRepository,
-                       MfaChallengeRepository challengeRepository) {
+                       MfaChallengeRepository challengeRepository,
+                       MailService mailService) {
         this.userRepository = userRepository;
         this.membershipRepository = membershipRepository;
         this.accessRepository = accessRepository;
@@ -102,6 +111,7 @@ public class AuthService {
         this.auditService = auditService;
         this.platformRoleRepository = platformRoleRepository;
         this.challengeRepository = challengeRepository;
+        this.mailService = mailService;
     }
 
     // ---------------------------------------------------------------- login
@@ -309,9 +319,21 @@ public class AuthService {
         token.setTokenHash(IdempotencyService.sha256Hex(rawToken));
         token.setExpiresAt(Instant.now().plus(RESET_TOKEN_TTL));
         resetTokenRepository.save(token);
-        // No email provider in v1 (SAAS §7.2/§14): the token is recorded in
-        // the audit trail only as "issued", never its value. Operators can
-        // issue a reset for a known user through the admin flow instead.
+        // The reset link is emailed via the configured provider (log
+        // by default — the send is recorded, not delivered; SMTP when
+        // configured). Sending is best-effort (MailService never
+        // throws), so a mail failure cannot change this method's
+        // always-succeed contract, and the token value itself is
+        // never logged — only its hash is stored. The guard below is
+        // defence in depth: the always-200 contract belongs to this
+        // method, so it holds even if a MailService implementation
+        // throws.
+        try {
+            mailService.sendPasswordResetEmail(user.getEmail(), rawToken);
+        } catch (RuntimeException e) {
+            log.warn("MAIL_SEND_FAILED template=password-reset to={} error={}",
+                user.getEmail(), e.getClass().getSimpleName());
+        }
         auditService.logRich("PASSWORD_RESET_REQUESTED", "AppUser", user.getId().toString(),
             "Password reset requested", TenantContextHolder.DEFAULT_TENANT_ID,
             "SUCCESS", null, null);

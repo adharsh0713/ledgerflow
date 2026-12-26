@@ -4,7 +4,7 @@
   "serialNumber": "urn:uuid:ledgerflow-1.0.0",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-23T16:33:35.577061Z",
+    "timestamp": "2026-12-26T16:12:25.201119Z",
     "tools": [
       {
         "vendor": "LedgerFlow",
@@ -386,7 +386,7 @@
       "properties": [
         {
           "name": "maven:scope",
-          "value": "runtime"
+          "value": "compile"
         }
       ]
     },
@@ -436,6 +436,38 @@
         {
           "name": "maven:scope",
           "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/jakarta.mail/jakarta.mail-api@2.1.5",
+      "group": "jakarta.mail",
+      "name": "jakarta.mail-api",
+      "version": "2.1.5",
+      "scope": "required",
+      "purl": "pkg:maven/jakarta.mail/jakarta.mail-api@2.1.5",
+      "licenses": [
+        {
+          "license": {
+            "name": "EPL 2.0"
+          }
+        },
+        {
+          "license": {
+            "name": "GPL2 w/ CPE"
+          }
+        },
+        {
+          "license": {
+            "name": "EDL 1.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
         }
       ]
     },
@@ -904,6 +936,22 @@
       "version": "2.0.3",
       "scope": "required",
       "purl": "pkg:maven/org.eclipse.angus/angus-activation@2.0.3",
+      "licenses": [],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.eclipse.angus/angus-mail@2.0.5",
+      "group": "org.eclipse.angus",
+      "name": "angus-mail",
+      "version": "2.0.5",
+      "scope": "required",
+      "purl": "pkg:maven/org.eclipse.angus/angus-mail@2.0.5",
       "licenses": [],
       "properties": [
         {
@@ -1817,6 +1865,28 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-mail@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-mail",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-mail@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-micrometer-metrics@4.2.1",
       "group": "org.springframework.boot",
       "name": "spring-boot-micrometer-metrics",
@@ -2131,6 +2201,28 @@
       "version": "4.2.1",
       "scope": "required",
       "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-logging@4.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-mail@4.2.1",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-starter-mail",
+      "version": "4.2.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-mail@4.2.1",
       "licenses": [
         {
           "license": {
@@ -2713,6 +2805,28 @@
       "version": "7.1.1",
       "scope": "required",
       "purl": "pkg:maven/org.springframework/spring-context@7.1.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "maven:scope",
+          "value": "compile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework/spring-context-support@7.1.1",
+      "group": "org.springframework",
+      "name": "spring-context-support",
+      "version": "7.1.1",
+      "scope": "required",
+      "purl": "pkg:maven/org.springframework/spring-context-support@7.1.1",
       "licenses": [
         {
           "license": {

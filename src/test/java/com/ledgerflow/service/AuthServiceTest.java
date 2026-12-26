@@ -4,6 +4,7 @@ import com.ledgerflow.domain.AppUser;
 import com.ledgerflow.domain.PasswordResetToken;
 import com.ledgerflow.domain.TenantMembership;
 import com.ledgerflow.exception.ApiException;
+import com.ledgerflow.mail.MailService;
 import com.ledgerflow.repository.AppUserRepository;
 import com.ledgerflow.repository.MerchantUserAccessRepository;
 import com.ledgerflow.repository.MfaChallengeRepository;
@@ -60,6 +61,12 @@ class AuthServiceTest {
 
     private AuthService service(AppUserRepository users,
                                 PasswordResetTokenRepository resets) {
+        return service(users, resets, mock(MailService.class));
+    }
+
+    private AuthService service(AppUserRepository users,
+                                PasswordResetTokenRepository resets,
+                                MailService mail) {
         TenantMembershipRepository memberships = mock(TenantMembershipRepository.class);
         when(memberships.findByUserId(any())).thenReturn(List.of());
         return new AuthService(users, memberships,
@@ -68,7 +75,8 @@ class AuthServiceTest {
             mock(UserSessionRepository.class),
             resets == null ? mock(PasswordResetTokenRepository.class) : resets,
             encoder, new LoginRateLimiter(), mock(AuditService.class),
-            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
+            mail);
     }
 
     @Test
@@ -85,7 +93,8 @@ class AuthServiceTest {
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             sessions, mock(PasswordResetTokenRepository.class), encoder,
             new LoginRateLimiter(), mock(AuditService.class),
-            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
+            mock(MailService.class));
         AuthService.LoginResult result = s.login("operator", "secret", request());
         assertNotNull(result.rawSessionToken());
         assertNotNull(result.rawCsrfToken());
@@ -134,7 +143,8 @@ class AuthServiceTest {
         AuthService s = new AuthService(users, mock(TenantMembershipRepository.class),
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             mock(UserSessionRepository.class), mock(PasswordResetTokenRepository.class),
-            encoder, new LoginRateLimiter(), audit, mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
+            encoder, new LoginRateLimiter(), audit, mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
+            mock(MailService.class));
         assertThrows(ApiException.class, () -> s.login("operator", "wrong", request()));
         org.mockito.ArgumentCaptor<String> entityId =
             org.mockito.ArgumentCaptor.forClass(String.class);
@@ -201,7 +211,8 @@ class AuthServiceTest {
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             sessions, mock(PasswordResetTokenRepository.class), encoder,
             new LoginRateLimiter(), mock(AuditService.class),
-            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
+            mock(MailService.class));
         s.revokeAllSessions(s1.getUserId());
         assertTrue(s1.isRevoked(), "revokeAllSessions must mark the session revoked");
         verify(sessions).save(s1);
@@ -217,7 +228,8 @@ class AuthServiceTest {
         return new AuthService(users, memberships,
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             sessions, mock(PasswordResetTokenRepository.class), encoder,
-            new LoginRateLimiter(), mock(AuditService.class), platformRoles, challenges);
+            new LoginRateLimiter(), mock(AuditService.class), platformRoles, challenges,
+            mock(MailService.class));
     }
 
     @Test
@@ -294,5 +306,64 @@ class AuthServiceTest {
         assertFalse(result.mfaRequired());
         assertNotNull(result.rawSessionToken());
         assertNotNull(result.response());
+    }
+
+    // --------------------------------------------- email provider
+    @Test
+    void forgotPasswordEmailsResetLinkForExistingUser() {
+        AppUser u = user("secret");
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByEmail("operator@ledgerflow.demo")).thenReturn(Optional.of(u));
+        PasswordResetTokenRepository resets = mock(PasswordResetTokenRepository.class);
+        org.mockito.ArgumentCaptor<PasswordResetToken> saved =
+            org.mockito.ArgumentCaptor.forClass(PasswordResetToken.class);
+        when(resets.save(saved.capture())).thenAnswer(i -> i.getArgument(0));
+        MailService mail = mock(MailService.class);
+        org.mockito.ArgumentCaptor<String> rawToken =
+            org.mockito.ArgumentCaptor.forClass(String.class);
+        AuthService s = service(users, resets, mail);
+        s.forgotPassword("operator@ledgerflow.demo");
+        // Exactly one email, to the account's address.
+        org.mockito.Mockito.verify(mail, org.mockito.Mockito.times(1))
+            .sendPasswordResetEmail(eq("operator@ledgerflow.demo"), rawToken.capture());
+        // The emailed token must be the token that was stored: the
+        // stored row holds only its SHA-256, so hash the captured raw
+        // token and compare. (A bug that emailed a different token
+        // than the stored one would pass a send-count assertion and
+        // fail this one — the reset link would never work.)
+        assertEquals(saved.getValue().getTokenHash(),
+            IdempotencyService.sha256Hex(rawToken.getValue()));
+        assertTrue(saved.getValue().getExpiresAt().isAfter(Instant.now()));
+    }
+
+    @Test
+    void forgotPasswordForUnknownEmailSendsNothingAndStillSucceeds() {
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByEmail("nobody@example.com")).thenReturn(Optional.empty());
+        PasswordResetTokenRepository resets = mock(PasswordResetTokenRepository.class);
+        MailService mail = mock(MailService.class);
+        AuthService s = service(users, resets, mail);
+        // Must return normally: the endpoint always answers 200, and
+        // no email may go out for an address with no account.
+        s.forgotPassword("nobody@example.com");
+        org.mockito.Mockito.verifyNoInteractions(mail);
+        org.mockito.Mockito.verify(resets, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void forgotPasswordStillSucceedsWhenMailFails() {
+        AppUser u = user("secret");
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByEmail("operator@ledgerflow.demo")).thenReturn(Optional.of(u));
+        PasswordResetTokenRepository resets = mock(PasswordResetTokenRepository.class);
+        MailService mail = mock(MailService.class);
+        org.mockito.Mockito.doThrow(new RuntimeException("SMTP down"))
+            .when(mail).sendPasswordResetEmail(any(), any());
+        AuthService s = service(users, resets, mail);
+        // A mail failure must not change the always-succeed contract:
+        // no exception, and the token is still issued (the user can be
+        // helped through the admin flow instead).
+        s.forgotPassword("operator@ledgerflow.demo");
+        org.mockito.Mockito.verify(resets).save(any());
     }
 }

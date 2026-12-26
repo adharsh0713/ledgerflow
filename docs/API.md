@@ -69,6 +69,28 @@ and enrolments do NOT survive a restart/redeploy — see
 channel and is unchanged in v1 (residual risk T17 in
 `docs/THREAT_MODEL.md`).
 
+Password reset & invitations: `POST
+/api/v1/auth/forgot-password {email}` → always 200, whether or not
+the account exists (no account-existence leak). For a known account
+the reset link is emailed (reset page
+`{base-url}/login.html?token=<token>`, 1 hour, single-use, hash-only
+storage); for an unknown email nothing is stored or sent. `POST
+/api/v1/auth/reset-password {token, newPassword}` → 200, revokes all
+sessions; a used/expired token → 400. Invitations are created/resent
+under `/api/v1/tenants/{id}/members` (see Administration in the
+console docs) and emailed the accept link
+`{base-url}/login.html?invite=<token>` (7 days, single-use); the
+create/resend response also carries the same link as `acceptUrl`, so
+the inviter can deliver it by hand when mail is down — a mail failure
+never fails the request. Mail provider: `ledgerflow.mail.provider`
+(`log` default — sends recorded as `MAIL_SEND` lines, nothing
+delivered; `smtp` — real SMTP from `LEDGERFLOW_MAIL_SMTP_*` env
+vars; incomplete SMTP config fails fast at startup). No endpoint
+shape changed; the only response-value change is
+`acceptUrl`, which used to be the dead relative path
+`/accept-invitation/<token>` (no console route ever served it) and
+is now the working console URL.
+
 ## Idempotency
 
 Every write accepts an `Idempotency-Key` header. Scope is

@@ -85,6 +85,70 @@
   status, unused recovery-code count). Demo users have MFA off by
   default, so the demo-login buttons work unchanged.
 
+## Email provider
+- **Providers:** `MailProvider` with two implementations.
+  `LoggingMailProvider` (default, `ledgerflow.mail.provider=log`)
+  records one `MAIL_SEND` line per email — recipient, subject,
+  template name only — and sends nothing. `SmtpMailProvider`
+  (`provider=smtp`) sends plain-text mail through a
+  `JavaMailSenderImpl` built from `ledgerflow.mail.smtp.*` (Spring
+  `spring-boot-starter-mail`; Eclipse Angus Mail is the transport).
+  All SMTP settings come from environment variables (host, port,
+  username, password, from address, TLS on/off) — never hard-coded,
+  never committed.
+- **Fail fast, never silent fallback:** if `provider=smtp` is selected
+  but host, username, password or from address is missing (or the port
+  is out of range), the app fails at startup with an
+  `IllegalStateException` naming the missing setting. A silently
+  logging reset flow would look healthy while no user ever receives a
+  link. An unknown provider value also fails fast. The base URL must
+  be an absolute `http(s)` URL for either provider.
+- **Token rule (the one that matters):** a reset/invitation link
+  carries a bearer token, so the email body is NEVER logged — not by
+  the log provider, not in `MAIL_SEND_FAILED` lines, not at DEBUG.
+  Only metadata (recipient, subject, template) is ever logged, and
+  only the SHA-256 hash of a token is ever stored. Enforced by
+  `LoggingMailProviderTest` (sends a message whose body contains a
+  token and asserts the token never appears in captured log output)
+  and `MailServiceTest` (the same assertion for the failure line).
+- **No enumeration:** `POST /auth/forgot-password` always returns
+  200. For an unknown email nothing is stored and nothing is sent;
+  for a known email the token is stored (hash-only) and the email is
+  sent. A mail failure changes nothing: the endpoint still returns
+  200, and the token is still issued (the user can be helped through
+  the admin flow). The audit row is unchanged
+  (`PASSWORD_RESET_REQUESTED`, no token value).
+- **Best-effort sends:** a provider failure is logged as
+  `MAIL_SEND_FAILED` (template + recipient + exception class only)
+  and the request proceeds. Rationale: the durable record of an
+  invitation is the invitation row, and of a reset is the stored
+  token hash — email is the notification channel, not the
+  transaction. The invitation response carries the accept link, so a
+  failed send is recoverable by hand or by resend (resend rotates
+  the token; the old link stops working).
+- **Links:** reset links go to `{base-url}/login.html?token=<token>`
+  and invitation links to `{base-url}/login.html?invite=<token>` —
+  the pages the console actually reads. The old
+  `/accept-invitation/<token>` accept URL was never a route the
+  console served; it is now the same working console URL. Links are
+  built from `ledgerflow.mail.base-url`; a local run sets it to e.g.
+  `http://localhost:8080`. Tokens are URL-encoded when the link is
+  built. Reset links expire in 1 hour, invitation links in 7 days;
+  both are single-use and hash-only in storage.
+- **SMTP hostname verification:** the sender is built by hand (Boot's
+  mail auto-configuration is excluded, so no second sender exists)
+  and sets `mail.smtp.ssl.checkserveridentity=true` whenever TLS is
+  on, so a STARTTLS peer presenting a valid certificate for a
+  different host is rejected (GHSA-9wxp-w4px-32vh).
+- **Residual:** email delivery is not retried and not queued (no
+  outbox integration in v1 — a failed send is one log line, not a
+  retryable event). SMTP without TLS (`tls=false`) is for a local/dev
+  server only, never for production. There is no rate limit on
+  forgot-password requests beyond the login limiter's scope — a
+  flood of reset requests for a known address generates one log line
+  (or email) each; the 1-hour single-use tokens bound the damage,
+  but a per-email reset rate limit is future work.
+
 ## Input & data protection
 - DTOs with Bean Validation; entities are never bound from requests, so
   clients cannot mass-assign financial fields (status, balances,

@@ -13,6 +13,12 @@ bash demo/demo.sh        # end-to-end demo
 | `DB_URL` | `jdbc:postgresql://localhost:5432/ledgerflow` | JDBC URL |
 | `DB_USER` / `DB_PASSWORD` | `ledgerflow` / `ledgerflow` | DB credentials |
 | `LEDGERFLOW_TOTP_ENCRYPTION_KEY` | *(unset)* | Base64, 32 bytes: the AES-256 key that encrypts TOTP secrets at rest. **Unset → an ephemeral key is generated at startup and a warning is logged: MFA enrolments do NOT survive a restart or redeploy.** Configure the key before enrolling users on any deployment. A malformed key fails fast at startup. Rotating the key invalidates all enrolments (no re-keying procedure yet). Never commit a key value. |
+| `LEDGERFLOW_MAIL_PROVIDER` | `log` | Email provider: `log` (default — sends are recorded as `MAIL_SEND` lines, nothing is delivered) or `smtp` (real SMTP). Switching to `smtp` without the settings below fails fast at startup naming the missing setting — it never silently falls back to `log`. |
+| `LEDGERFLOW_MAIL_BASE_URL` | `https://ledgerflow.antideploy.app` | Base URL of the console; builds the links in reset/invitation emails and the invitation response. Must be an absolute `http(s)` URL. A local run sets e.g. `http://localhost:8080`. |
+| `LEDGERFLOW_MAIL_SMTP_HOST` / `LEDGERFLOW_MAIL_SMTP_PORT` | *(unset)* / `587` | SMTP server host and port. Required when `LEDGERFLOW_MAIL_PROVIDER=smtp`. |
+| `LEDGERFLOW_MAIL_SMTP_USERNAME` / `LEDGERFLOW_MAIL_SMTP_PASSWORD` | *(unset)* | SMTP auth credentials. Required when `provider=smtp`. Never commit a credential value. |
+| `LEDGERFLOW_MAIL_SMTP_FROM` | *(unset)* | From address on sent mail. Required when `provider=smtp`. |
+| `LEDGERFLOW_MAIL_SMTP_TLS` | `true` | STARTTLS on/off. Set `false` only for a local/dev SMTP server without TLS — never for production. |
 | `ledgerflow.outbox.enabled` | `true` | worker on/off (`false` removes the bean; test profile sets `false`) |
 | `ledgerflow.outbox.poll-interval-ms` | `30000` | fixed delay between worker polls |
 | `ledgerflow.outbox.batch-size` | `20` | max events claimed per poll, across all tenants |
@@ -43,6 +49,13 @@ bash demo/demo.sh        # end-to-end demo
   working without MFA). Operator login still returns a normal session
   (MFA off by default). The ephemeral-key warning appears in the app
   log at startup whenever `LEDGERFLOW_TOTP_ENCRYPTION_KEY` is unset.
+- Email: the startup log carries `MAIL_PROVIDER provider=log|smtp
+  ...` — with no mail environment variables set, the log provider
+  records forgot-password/invitation sends as `MAIL_SEND` lines and
+  nothing is delivered. A `MAIL_SEND_FAILED` line at ERROR means a
+  send failed; the request still succeeded (forgot-password always
+  200, invitation still created with the accept link in the
+  response). See the runbook below for switching to SMTP.
 
 ## MFA runbook
 - **How to tell it is working:** a user with MFA on gets
@@ -88,6 +101,50 @@ bash demo/demo.sh        # end-to-end demo
   honestly: the reset clears MFA and sessions, not `locked_until`;
   a locked account still needs its 15-minute window or a password
   reset, which does clear the lock.)
+
+## Email provider runbook
+- **How to tell which provider is active:** at startup the log
+  carries `MAIL_PROVIDER provider=log base_url=…` (log provider —
+  emails are recorded, not sent) or `MAIL_PROVIDER provider=smtp
+  host=… port=… tls=… base_url=…` (SMTP). No credential is ever
+  logged. With no mail environment variables set, the log provider
+  is used until SMTP is configured.
+- **How to tell an email went out (log provider):** each send logs
+  `MAIL_SEND template=password-reset|invitation to=<recipient>
+  subject=<subject>` — metadata only. The body, the link and the
+  token are never logged (by design — see `docs/SECURITY.md`). If
+  a user says they never got a reset email while the log provider
+  is active, that is expected: nothing was delivered. Point them at
+  the console forgot-password flow again after SMTP is configured,
+  or help them through the admin flow.
+- **How to tell a send failed:** `MAIL_SEND_FAILED
+  template=… to=… error=<ExceptionClass>` at ERROR. A failed send
+  never fails the request: forgot-password still returns 200 and
+  the token is still issued; an invitation still exists and its
+  response still carries the accept link, so the inviter can deliver
+  the link by hand or resend the invitation (resend rotates the
+  token — the old link stops working). A `MAIL_SEND_FAILED` with
+  an SMTP auth error means the configured credentials are wrong;
+  fix the variables and redeploy (a restart is enough — the
+  provider is chosen at startup).
+- **Switching to SMTP:** set `LEDGERFLOW_MAIL_PROVIDER=smtp` plus
+  `LEDGERFLOW_MAIL_SMTP_HOST`, `LEDGERFLOW_MAIL_SMTP_PORT` (default
+  587), `LEDGERFLOW_MAIL_SMTP_USERNAME`,
+  `LEDGERFLOW_MAIL_SMTP_PASSWORD`, `LEDGERFLOW_MAIL_SMTP_FROM`,
+  and redeploy. If any required setting is missing the app fails
+  fast at startup with an `IllegalStateException` naming the
+  missing setting — check the startup log, fill the gap, redeploy.
+  Verify with a forgot-password request for a known user and look
+  for the send in the SMTP provider's own logs/sent folder (the app
+  log has no delivery confirmation beyond the absence of
+  `MAIL_SEND_FAILED`). Never put a credential value in git, docs,
+  or chat.
+- **Links in the emails:** reset → `{base-url}/login.html?token=…`
+  (1 hour, single-use); invitation →
+  `{base-url}/login.html?invite=…` (7 days, single-use). If links
+  in received emails point at the wrong host, `LEDGERFLOW_MAIL_BASE_URL`
+  is wrong — fix it and redeploy. The invitation response
+  (`InvitationCreated.acceptUrl`) carries the same link.
 
 ## Outbox worker runbook
 - **Schedule:** `@Scheduled(fixedDelay)` every

@@ -6,6 +6,7 @@ import com.ledgerflow.domain.TenantMembership;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.AppUserRepository;
 import com.ledgerflow.repository.MerchantUserAccessRepository;
+import com.ledgerflow.repository.MfaChallengeRepository;
 import com.ledgerflow.repository.PasswordResetTokenRepository;
 import com.ledgerflow.repository.PlatformUserRoleRepository;
 import com.ledgerflow.repository.TenantMembershipRepository;
@@ -22,7 +23,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -65,7 +68,7 @@ class AuthServiceTest {
             mock(UserSessionRepository.class),
             resets == null ? mock(PasswordResetTokenRepository.class) : resets,
             encoder, new LoginRateLimiter(), mock(AuditService.class),
-            mock(PlatformUserRoleRepository.class));
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
     }
 
     @Test
@@ -82,7 +85,7 @@ class AuthServiceTest {
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             sessions, mock(PasswordResetTokenRepository.class), encoder,
             new LoginRateLimiter(), mock(AuditService.class),
-            mock(PlatformUserRoleRepository.class));
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
         AuthService.LoginResult result = s.login("operator", "secret", request());
         assertNotNull(result.rawSessionToken());
         assertNotNull(result.rawCsrfToken());
@@ -131,7 +134,7 @@ class AuthServiceTest {
         AuthService s = new AuthService(users, mock(TenantMembershipRepository.class),
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             mock(UserSessionRepository.class), mock(PasswordResetTokenRepository.class),
-            encoder, new LoginRateLimiter(), audit, mock(PlatformUserRoleRepository.class));
+            encoder, new LoginRateLimiter(), audit, mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
         assertThrows(ApiException.class, () -> s.login("operator", "wrong", request()));
         org.mockito.ArgumentCaptor<String> entityId =
             org.mockito.ArgumentCaptor.forClass(String.class);
@@ -198,9 +201,98 @@ class AuthServiceTest {
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             sessions, mock(PasswordResetTokenRepository.class), encoder,
             new LoginRateLimiter(), mock(AuditService.class),
-            mock(PlatformUserRoleRepository.class));
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
         s.revokeAllSessions(s1.getUserId());
         assertTrue(s1.isRevoked(), "revokeAllSessions must mark the session revoked");
         verify(sessions).save(s1);
+    }
+
+    // ------------------------------------------------------- MFA gate 
+    private AuthService loginService(AppUserRepository users,
+                                     UserSessionRepository sessions,
+                                     PlatformUserRoleRepository platformRoles,
+                                     MfaChallengeRepository challenges) {
+        TenantMembershipRepository memberships = mock(TenantMembershipRepository.class);
+        when(memberships.findByUserId(any())).thenReturn(List.of());
+        return new AuthService(users, memberships,
+            mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
+            sessions, mock(PasswordResetTokenRepository.class), encoder,
+            new LoginRateLimiter(), mock(AuditService.class), platformRoles, challenges);
+    }
+
+    @Test
+    void loginWithMfaEnabledReturnsChallengeAndIssuesNoSession() {
+        AppUser u = user("secret");
+        u.setMfaEnabled(true);
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByUsernameOrEmail("operator", "operator"))
+            .thenReturn(Optional.of(u));
+        UserSessionRepository sessions = mock(UserSessionRepository.class);
+        MfaChallengeRepository challenges = mock(MfaChallengeRepository.class);
+        when(challenges.save(any())).thenAnswer(i -> i.getArgument(0));
+        AuthService s = loginService(users, sessions,
+            mock(PlatformUserRoleRepository.class), challenges);
+        AuthService.LoginResult result = s.login("operator", "secret", request());
+        assertTrue(result.mfaRequired(), "an MFA user must get a challenge, not a session");
+        assertFalse(result.enrolmentRequired());
+        assertNotNull(result.challengeToken());
+        assertNull(result.rawSessionToken(), "no session may be issued before the second factor");
+        assertNull(result.response());
+        org.mockito.Mockito.verify(sessions, org.mockito.Mockito.never()).save(any());
+        org.mockito.ArgumentCaptor<com.ledgerflow.domain.MfaChallenge> captor =
+            org.mockito.ArgumentCaptor.forClass(com.ledgerflow.domain.MfaChallenge.class);
+        verify(challenges).save(captor.capture());
+        assertEquals(com.ledgerflow.domain.MfaChallenge.PURPOSE_LOGIN,
+            captor.getValue().getPurpose());
+        assertEquals(u.getId(), captor.getValue().getUserId());
+    }
+
+    @Test
+    void loginForPlatformAdminWithoutMfaReturnsEnrolmentChallenge() {
+        AppUser u = user("secret");
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByUsernameOrEmail("operator", "operator"))
+            .thenReturn(Optional.of(u));
+        UserSessionRepository sessions = mock(UserSessionRepository.class);
+        PlatformUserRoleRepository platformRoles = mock(PlatformUserRoleRepository.class);
+        com.ledgerflow.domain.PlatformUserRole admin =
+            new com.ledgerflow.domain.PlatformUserRole();
+        admin.setUserId(u.getId());
+        admin.setRole("PLATFORM_ADMIN");
+        when(platformRoles.findByUserId(u.getId())).thenReturn(List.of(admin));
+        MfaChallengeRepository challenges = mock(MfaChallengeRepository.class);
+        when(challenges.save(any())).thenAnswer(i -> i.getArgument(0));
+        AuthService s = loginService(users, sessions, platformRoles, challenges);
+        AuthService.LoginResult result = s.login("operator", "secret", request());
+        assertTrue(result.mfaRequired());
+        assertTrue(result.enrolmentRequired(),
+            "a platform admin without MFA must enrol before any session");
+        assertNotNull(result.challengeToken());
+        assertNull(result.rawSessionToken());
+        org.mockito.Mockito.verify(sessions, org.mockito.Mockito.never()).save(any());
+        org.mockito.ArgumentCaptor<com.ledgerflow.domain.MfaChallenge> captor =
+            org.mockito.ArgumentCaptor.forClass(com.ledgerflow.domain.MfaChallenge.class);
+        verify(challenges).save(captor.capture());
+        assertEquals(com.ledgerflow.domain.MfaChallenge.PURPOSE_ENROLMENT,
+            captor.getValue().getPurpose());
+    }
+
+    @Test
+    void loginForNonAdminWithoutMfaIssuesSessionAsBefore() {
+        // The pre-MFA behaviour is unchanged when MFA is off and the
+        // user is not a platform admin (covered by validLoginCreatesSession
+        // too; this pins the MFA gate's negative case explicitly).
+        AppUser u = user("secret");
+        AppUserRepository users = mock(AppUserRepository.class);
+        when(users.findByUsernameOrEmail("operator", "operator"))
+            .thenReturn(Optional.of(u));
+        UserSessionRepository sessions = mock(UserSessionRepository.class);
+        when(sessions.save(any())).thenAnswer(i -> i.getArgument(0));
+        AuthService s = loginService(users, sessions,
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class));
+        AuthService.LoginResult result = s.login("operator", "secret", request());
+        assertFalse(result.mfaRequired());
+        assertNotNull(result.rawSessionToken());
+        assertNotNull(result.response());
     }
 }

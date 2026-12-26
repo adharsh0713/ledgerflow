@@ -34,6 +34,17 @@ PostgreSQL 16, Flyway migrations, Hibernate `ddl-auto: validate`
   FKs. Verified with psql on the scratch DB: UPDATE/DELETE on
   entries and lines rejected, 10,000,000,001 paise rejected,
   10,000,000,000 accepted.
+- **V9** — TOTP MFA: `mfa_enabled` (backfilled
+  FALSE for every existing user by the column default — no login
+  changes for anyone who has not opted in), `totp_secret_encrypted`
+  (AES-GCM ciphertext, never plaintext), `totp_enrolled_at` on
+  `app_users`; new global identity tables `mfa_challenges` (single-use,
+  10-minute, hash-only tokens, purpose LOGIN/ENROLMENT) and
+  `mfa_recovery_codes` (BCrypt hashes + used flag). The two FKs both
+  reference `app_users` (V4); no composite FKs, so no ordering
+  hazard. Like `app_users` and `password_reset_tokens`, the new tables
+  are global identity tables (no `tenant_id`, no RLS): MFA state
+  belongs to the login identity, not to any one tenant.
 
 ## Constraints that carry correctness (not just the app)
 | Constraint | Where | Why |

@@ -18,6 +18,73 @@
   that role (a viewer seeing only their own merchant) is a documented
   limitation, not implemented — see LIMITATIONS.md.
 
+## Multi-factor authentication — TOTP
+- **Scope:** opt-in per user for all roles; **required for
+  `PLATFORM_ADMIN`**. A platform admin with no MFA enrolled gets no
+  session at login — the login returns an enrolment challenge instead,
+  and the session is issued only after enrolment completes.
+- **Enrolment:** an authenticated user calls `POST /auth/mfa/enroll`
+  and gets an `otpauth://` URI + the secret, shown once, for manual
+  entry into any RFC 6238 authenticator app (no QR library in v1; the
+  console shows both for copy-paste). Enrolment completes only after
+  `POST /auth/mfa/verify` with a correct current code. A platform
+  admin without MFA enrols with the ENROLMENT challenge token instead
+  of a session. Re-enrolling while MFA is on is a 409 — disable first.
+- **Login flow:** after the password check, an MFA-enabled user gets
+  NO session — the login returns `{mfaRequired: true, challengeToken}`
+  (200, no cookie). `POST /auth/mfa/challenge {challengeToken, code}`
+  verifies the code and then issues the normal session cookie. TOTP is
+  RFC 6238: HMAC-SHA1, 30-second step, 6 digits, ±1-step window, JDK
+  only (no new dependency). A wrong or expired challenge token fails
+  closed with the same generic 401 wording as a bad password
+  ("Invalid email or password") — no account-existence leak.
+- **Recovery codes:** 10 are issued when enrolment completes, shown
+  once, stored only as BCrypt hashes with a used flag. `POST
+  /auth/mfa/recover {challengeToken, recoveryCode}` consumes one code,
+  issues the session, and clears the TOTP enrolment — the user must
+  re-enrol afterwards (a platform admin is forced to at next login).
+  A used code is never accepted twice.
+- **Disabling:** `POST /auth/mfa/disable` needs the password plus a
+  current code, revokes the user's other sessions, and is forbidden
+  for `PLATFORM_ADMIN` (403). Break-glass: `POST
+  /platform/users/{userId}/mfa/reset` (PLATFORM_ADMIN only) clears a
+  user's MFA, recovery codes and outstanding challenges and revokes
+  all their sessions — for a lost authenticator with no recovery codes
+  left. Audited as `MFA_ADMIN_RESET`.
+- **Rate limiting:** failed TOTP / recovery attempts count toward the
+  existing login rate limiter (key `mfa:<userId>|<ip>`, 5 failures in
+  15 minutes) and the DB account lock, exactly like failed passwords.
+- **Secret storage:** TOTP secrets are NEVER stored in plaintext —
+  AES-256-GCM ciphertexts (fresh 12-byte IV per enrolment) in
+  `app_users.totp_secret_encrypted`. The key comes from the
+  `LEDGERFLOW_TOTP_ENCRYPTION_KEY` environment variable (Base64, 32
+  bytes). When it is unset the app generates an **ephemeral key at
+  startup and logs a loud warning: MFA enrolments made under it do NOT
+  survive a restart or redeploy** — the stored ciphertexts become
+  undecryptable and every user must re-enrol, so configure the key
+  before enrolling users on any deployment (see
+  `docs/OPERATIONS.md`). A malformed key fails fast at startup. No key
+  is hard-coded anywhere. Rotating the key invalidates all enrolments;
+  there is no re-keying procedure yet.
+- **Scope limit (residual risk, T17):** MFA gates the cookie-session
+  login only. HTTP Basic and API-credential auth are unchanged in v1
+  — they have no TOTP channel — so a PLATFORM_ADMIN's Basic
+  credentials still authenticate without a second factor. Closing
+  that needs a per-credential MFA decision, not a silent break of API
+  clients.
+- **Audit:** `MFA_ENROLLED`, `MFA_DISABLED`, `MFA_RECOVERED`,
+  `MFA_ADMIN_RESET`, `MFA_ENROLL_STARTED`, `MFA_CHALLENGE_ISSUED`
+  (success rows carry the user id); failed MFA attempts
+  (`MFA_CHALLENGE_FAILED`, `MFA_VERIFY_FAILED`, `MFA_RECOVER_FAILED`)
+  carry no user id, like `LOGIN_FAILED`. No secret, code, recovery
+  code or challenge token is ever logged.
+- **Console:** the login page handles the challenge step (6-digit
+  code, recovery-code link) and the forced-enrolment step (otpauth
+  URI/secret + verify field + recovery codes shown once). The console
+  has a Security tab for every signed-in user (enrol/verify/disable,
+  status, unused recovery-code count). Demo users have MFA off by
+  default, so the demo-login buttons work unchanged.
+
 ## Input & data protection
 - DTOs with Bean Validation; entities are never bound from requests, so
   clients cannot mass-assign financial fields (status, balances,

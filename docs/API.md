@@ -7,6 +7,68 @@ Demo users: `operator/operator` (OPERATOR), `auditor/auditor` (AUDITOR),
 `ApiException` with a stable code also carry `code`
 (e.g. `IDEMPOTENCY_IN_PROGRESS`, `IDEMPOTENCY_MISMATCH`).
 
+## Authentication & MFA (TOTP, MFA)
+
+Cookie-session login: `POST /api/v1/auth/login
+{emailOrUsername, password}` → 200 `{me, csrfToken, currentTenantId}`
++ `Set-Cookie: LF_SESSION` (HttpOnly, SameSite, 12 h). Mutations
+authenticated by the cookie need the `X-CSRF-Token` header. HTTP
+Basic with the same DB credentials is kept for API clients and is
+NOT gated by MFA (see below).
+
+When the password is right but a second factor is still required,
+login returns 200 with NO session cookie:
+
+`{mfaRequired: true, enrolmentRequired: false, challengeToken}` —
+MFA is enabled for this user; complete it with the challenge below.
+`{mfaRequired: true, enrolmentRequired: true, challengeToken}` — a
+`PLATFORM_ADMIN` with no MFA enrolled; complete enrolment first.
+
+- `POST /api/v1/auth/mfa/enroll {challengeToken?}` → 200
+  `{otpauthUri, secret}`. Authenticated (session + CSRF) for opt-in
+  enrolment, or with an ENROLMENT challenge token for the forced
+  admin flow. The secret is shown once and stored only as an AES-GCM
+  ciphertext. Already enabled → 409. No QR code is returned — paste
+  the URI or the secret into any RFC 6238 authenticator app.
+- `POST /api/v1/auth/mfa/verify {code, challengeToken?}` → 200
+  `{recoveryCodes}` (10, shown once) for a session-authenticated
+  enrolment; with a challenge token it also issues the session:
+  `{me, csrfToken, currentTenantId, recoveryCodes}` + `Set-Cookie`.
+  Wrong code → 401 `Invalid verification code`. No enrolment in
+  progress → 400.
+- `POST /api/v1/auth/mfa/challenge {challengeToken, code}` → 200
+  `{me, csrfToken, currentTenantId}` + `Set-Cookie`. Wrong, expired
+  or already-used token, or wrong code → 401 `Invalid email or
+  password` (the generic login wording; no account-existence leak).
+  Challenge tokens live 10 minutes and are single-use.
+- `POST /api/v1/auth/mfa/recover {challengeToken, recoveryCode}` →
+  200 `{me, csrfToken, currentTenantId, mfaReEnrolmentRequired: true}`
+  + `Set-Cookie`. Consumes one recovery code (format `XXXX-XXXX`),
+  issues the session, and clears the TOTP enrolment — re-enrolment is
+  required afterwards. A used or wrong code → 401 `Invalid email or
+  password`.
+- `GET /api/v1/auth/mfa/status` → 200 `{mfaEnabled, mfaRequired,
+  recoveryCodesRemaining}`. Session-authenticated.
+- `POST /api/v1/auth/mfa/disable {password, code}` → 200. Needs the
+  password plus a current code; revokes the user's other sessions.
+  `PLATFORM_ADMIN` → 403 (admins must keep MFA enabled). MFA off →
+  409.
+- `POST /api/v1/platform/users/{userId}/mfa/reset` → 200.
+  PLATFORM_ADMIN only. Break-glass: clears the user's MFA, recovery
+  codes and outstanding challenges and revokes all their sessions
+  (lost authenticator + no recovery codes left). Audited as
+  `MFA_ADMIN_RESET`.
+
+Rate limiting: failed TOTP / recovery attempts count toward the
+login rate limiter (5 per `mfa:<user>|<ip>` in 15 min) and the DB
+account lock. TOTP is RFC 6238 (HMAC-SHA1, 30 s step, 6 digits, ±1
+step window). Secret encryption key: `LEDGERFLOW_TOTP_ENCRYPTION_KEY`
+(Base64, 32 bytes); unset → an ephemeral key is generated at startup
+and enrolments do NOT survive a restart/redeploy — see
+`docs/OPERATIONS.md`. HTTP Basic / API-credential auth has no TOTP
+channel and is unchanged in v1 (residual risk T17 in
+`docs/THREAT_MODEL.md`).
+
 ## Idempotency
 
 Every write accepts an `Idempotency-Key` header. Scope is

@@ -1,8 +1,10 @@
 package com.ledgerflow;
 
+import com.ledgerflow.mail.MailProperties;
 import com.ledgerflow.service.OutboxProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.mail.autoconfigure.MailSenderAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
@@ -14,10 +16,16 @@ import java.nio.charset.StandardCharsets;
  * LedgerFlow - Merchant Settlement & Reconciliation Engine.
  * Simulated payment processor. Synthetic data only.
  * NOT a real payment gateway, NOT PCI DSS certified.
+ *
+ * MailSenderAutoConfiguration is excluded on purpose : the mail sender is built by hand in
+ * {@code MailConfiguration} from {@code ledgerflow.mail.smtp.*},
+ * with SSL hostname verification enabled (GHSA-9wxp-w4px-32vh —
+ * Boot's auto-configuration does not enable it). Excluding it means
+ * no second, unhardened sender exists for anything to pick up.
  */
-@SpringBootApplication
+@SpringBootApplication(exclude = MailSenderAutoConfiguration.class)
 @EnableScheduling
-@EnableConfigurationProperties(OutboxProperties.class)
+@EnableConfigurationProperties({OutboxProperties.class, MailProperties.class})
 public class LedgerFlowApplication {
     public static void main(String[] args) {
         applyDatabaseUrl();

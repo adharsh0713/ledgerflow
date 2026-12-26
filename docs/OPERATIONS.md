@@ -12,6 +12,7 @@ bash demo/demo.sh        # end-to-end demo
 | --- | --- | --- |
 | `DB_URL` | `jdbc:postgresql://localhost:5432/ledgerflow` | JDBC URL |
 | `DB_USER` / `DB_PASSWORD` | `ledgerflow` / `ledgerflow` | DB credentials |
+| `LEDGERFLOW_TOTP_ENCRYPTION_KEY` | *(unset)* | Base64, 32 bytes: the AES-256 key that encrypts TOTP secrets at rest. **Unset → an ephemeral key is generated at startup and a warning is logged: MFA enrolments do NOT survive a restart or redeploy.** Configure the key before enrolling users on any deployment. A malformed key fails fast at startup. Rotating the key invalidates all enrolments (no re-keying procedure yet). Never commit a key value. |
 | `ledgerflow.outbox.enabled` | `true` | worker on/off (`false` removes the bean; test profile sets `false`) |
 | `ledgerflow.outbox.poll-interval-ms` | `30000` | fixed delay between worker polls |
 | `ledgerflow.outbox.batch-size` | `20` | max events claimed per poll, across all tenants |
@@ -36,6 +37,57 @@ bash demo/demo.sh        # end-to-end demo
   abandoning one needs `settlements.cancel`. The "Simulate failure"
   checkbox is a test switch: the simulated processor fails that
   attempt. Payouts are simulated; no real money moves.
+- MFA: `POST /auth/mfa/enroll` without auth → 401;
+  with operator auth → 200 with an `otpauth://` URI + secret (do NOT
+  verify/enable for any shared demo user — their logins must keep
+  working without MFA). Operator login still returns a normal session
+  (MFA off by default). The ephemeral-key warning appears in the app
+  log at startup whenever `LEDGERFLOW_TOTP_ENCRYPTION_KEY` is unset.
+
+## MFA runbook
+- **How to tell it is working:** a user with MFA on gets
+  `{mfaRequired: true, challengeToken}` (200, no cookie) from
+  `/auth/login` instead of a session, and a correct code at
+  `/auth/mfa/challenge` issues the session. A platform admin with no
+  MFA gets `{enrolmentRequired: true}` and no session until enrolment
+  completes. Failed MFA attempts are audited (`MFA_CHALLENGE_FAILED`,
+  `MFA_VERIFY_FAILED`, `MFA_RECOVER_FAILED`) with no user id.
+- **User lost their authenticator:** ask for a recovery code — one
+  code at `/auth/mfa/recover` signs them in and clears their TOTP
+  enrolment, then they re-enrol from the console Security tab (a
+  platform admin is forced to at next login). Recovery codes are shown
+  once at enrolment; there is no way to re-display them.
+- **User lost authenticator AND all recovery codes:** a platform admin
+  runs the break-glass reset `POST
+  /platform/users/{userId}/mfa/reset` (PLATFORM_ADMIN only). It clears
+  the MFA enrolment, recovery codes and outstanding challenges and
+  revokes all the user's sessions. The user then signs in with
+  password only and re-enrols. Audited as `MFA_ADMIN_RESET`. There is
+  no self-service reset in v1 — do NOT hand-edit `app_users` or the
+  MFA tables to fix this; use the endpoint so the audit row exists.
+- **After a restart/redeploy with no key configured:** every MFA enrolment is silently unusable — the stored
+  secrets cannot be decrypted under the new ephemeral key, so affected
+  users fail the challenge with the generic 401 and must sign in with
+  a recovery code (which still works: recovery codes are BCrypt hashes,
+  not encrypted with the TOTP key) and re-enrol. If a user has no
+  recovery codes either, use the break-glass reset above. To stop this
+  happening, set `LEDGERFLOW_TOTP_ENCRYPTION_KEY` (Base64, 32 bytes)
+  and redeploy — enrolments made after that survive restarts.
+  Enrolments made before the key is set do NOT become usable by
+  setting it later; those users still need a recovery code or a reset.
+- **Setting the key for the first time:** generate 32 random bytes
+  (`openssl rand -base64 32`), set the variable, redeploy, and tell
+  any already-enrolled users to re-enrol (their old enrolments stay
+  undecryptable). Do not reuse a key from another system and never put
+  the value in git, docs, or chat.
+- **MFA locked out:** failed TOTP/recovery attempts share the login
+  rate limiter (5 per `mfa:<user>|<ip>` in 15 min) and the DB account
+  lock. A locked user waits out the 15 minutes or, if they cannot wait
+  and have no recovery code, the break-glass reset does NOT clear the
+  lock — the lock is on the account, not the MFA state. (Recorded
+  honestly: the reset clears MFA and sessions, not `locked_until`;
+  a locked account still needs its 15-minute window or a password
+  reset, which does clear the lock.)
 
 ## Outbox worker runbook
 - **Schedule:** `@Scheduled(fixedDelay)` every

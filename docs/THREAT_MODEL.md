@@ -17,6 +17,9 @@ Browser / API client (untrusted)
   ▼
 Embedded Tomcat ── Spring Security (Basic + cookie session, CSRF check)
   │  boundary: authentication + authorization (roles, permissions, tenant)
+  │  MFA challenge after the password check for enrolled users and for
+  │  PLATFORM_ADMIN without MFA — no session is issued until the
+  │  second factor verifies
   ▼
 Controllers (validation, rate limits, idempotency keys)
   │  boundary: input validation + tenant scoping
@@ -44,7 +47,7 @@ supplied ids alone.
 
 | # | Threat | Category | Mitigation | Residual |
 |---|---|---|---|---|
-| T1 | Attacker guesses a demo credential / brute-forces login | Spoofing | BCrypt hashes; per-user+IP rate limiter (5 attempts / 15 min); failed logins audited without leaking account existence; generic 401s | Demo credentials are weak by design (EX-2); rotate them |
+| T1 | Attacker guesses a demo credential / brute-forces login | Spoofing | BCrypt hashes; per-user+IP rate limiter (5 attempts / 15 min); failed logins audited without leaking account existence; generic 401s; TOTP MFA opt-in for all roles and required for PLATFORM_ADMIN | Demo credentials are weak by design (EX-2); rotate them |
 | T2 | Attacker reads another tenant's payments/ledger | Information disclosure | RLS on all tenant tables; `TenantAwareDataSource` sets `app.tenant_id` per request; controllers scope by tenant | A superuser connection bypasses RLS — never connect as superuser; the app user is NOSUPERUSER |
 | T3 | Attacker tampers with a posted journal entry to change settlement figures | Tampering | V8 trigger rejects UPDATE/DELETE on `journal_entries` and `journal_entry_lines`; audit log append-only (V4) | A DB superuser could drop the trigger; no mitigation in-app — deployment access control is the control |
 | T4 | Attacker posts a huge amount and overflows the fee arithmetic | Tampering | `Money.MAX_AMOUNT_PAISE` = 10,000,000,000 paise (Rs 10 crore) enforced in `Money.checkAmount`, DTO `@Max`, and the V8 CHECK constraint; fee arithmetic is safe past 10^18 | Bound is a policy choice, documented in `docs/ACCOUNTING_POLICY.md`; a future real deployment must re-derive it |
@@ -59,6 +62,11 @@ supplied ids alone.
 | T13 | Insider (operator) resolves an exception they should not | Elevation of privilege | Resolve is OPERATOR-only (Phase 0); auditors get read + export only; the audit docs contradiction was verified resolved in Phase 5 | Role/permission matrix is code, not config — a permission change is a code change, reviewed in git |
 | T14 | Attacker replays an old statement / modifies a settled reconciliation | Repudiation | Reconciliation runs are immutable records with deterministic fingerprints (Phase 3); re-import is idempotent, not overwriting | The audit log is the evidence trail; it is append-only, not tamper-proof against a DB superuser |
 
+| T15 | Attacker who stole a password guesses the 6-digit TOTP code | Spoofing | ±1-step window only (90 s of skew); failed TOTP/recovery attempts count toward the login rate limiter (5 per `mfa:<user>|<ip>` in 15 min) and the DB account lock, exactly like failed passwords; challenge tokens are single-use, 10-minute, hash-only; a wrong/expired token fails with the same generic 401 as a bad password | A 6-digit code is a small space by design (RFC 6238) — the rate limiter is the control, not the code length; a successful password + TOTP guess still needs the password first |
+| T16 | Attacker reads TOTP secrets from the database | Information disclosure | Secrets stored only as AES-256-GCM ciphertexts (fresh IV per enrolment); the key comes from `LEDGERFLOW_TOTP_ENCRYPTION_KEY`, never hard-coded, never logged, never stored in the DB; a malformed key fails fast at startup | Without the env var the app uses an ephemeral key: a restart/redeploy makes stored secrets undecryptable and every enrolment must be redone (documented in `docs/SECURITY.md` / `docs/OPERATIONS.md`); there is no key-rotation procedure yet — rotating the key invalidates all enrolments |
+| T17 | Attacker bypasses MFA with HTTP Basic or an API credential | Spoofing / Elevation of privilege | MFA gates the cookie-session login only, by design in v1: Basic/API-credential auth has no TOTP channel, so it is unchanged | A PLATFORM_ADMIN's Basic credentials still authenticate without a second factor — the MFA requirement is bypassable over Basic in v1. API clients use Basic as operator, so closing this needs a per-credential MFA decision, not a silent break |
+| T18 | Attacker reuses a recovery code or a challenge token | Spoofing / Repudiation | Recovery codes are single-use (BCrypt hash + used flag; a used code is never accepted twice) and a recovery login clears the whole TOTP enrolment, forcing re-enrolment; challenge tokens are single-use with a 10-minute expiry; MFA enrol/disable/verify/recovery are audited (`MFA_ENROLLED`, `MFA_DISABLED`, `MFA_RECOVERED`, `MFA_ADMIN_RESET`); failed MFA attempts are audited without a user id, like `LOGIN_FAILED` | Recovery codes are bearer secrets until used and never expire on their own — the user must store them safely; a lost authenticator with no codes left needs the platform-admin break-glass reset, which revokes all the user's sessions |
+
 ## Security stories (the ones that drove Phase 5)
 
 1. As an auditor, I can read the audit log for my tenant, paginated,
@@ -72,6 +80,13 @@ supplied ids alone.
    entries, and the scan that proves it is in the repo.
 4. As a maintainer, I can re-run the dependency scan in one command
    and get the same answer the SBOM in the repo claims.
+5. As a platform admin, I cannot sign in with only my password: the
+   login returns an enrolment challenge until I have set up an
+   authenticator app, and after that it returns a challenge that only
+   a current code (or a single-use recovery code) completes — while an
+   attacker guessing codes is rate-limited exactly like an attacker
+   guessing passwords, and a stolen database row yields an encrypted
+   secret, not a usable one.
 
 ## Out of scope (explicitly not modelled)
 

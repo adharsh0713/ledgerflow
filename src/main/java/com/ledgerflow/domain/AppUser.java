@@ -44,6 +44,22 @@ public class AppUser extends BaseEntity {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    /** TOTP MFA. False until enrolment is completed by
+     * verifying a current code; existing users backfill to false, so the
+     * password-only login flow is unchanged unless a user opts in.
+     * PLATFORM_ADMIN users must have this true before a full session is
+     * issued (see AuthService login gate). */
+    @Column(name = "mfa_enabled", nullable = false)
+    private boolean mfaEnabled = false;
+
+    /** AES-GCM ciphertext (Base64) of the TOTP secret. The plaintext
+     * secret is shown once at enrolment and is never stored or logged. */
+    @Column(name = "totp_secret_encrypted", columnDefinition = "TEXT")
+    private String totpSecretEncrypted;
+
+    @Column(name = "totp_enrolled_at")
+    private Instant totpEnrolledAt;
+
     public boolean isLocked() {
         return lockedUntil != null && lockedUntil.isAfter(Instant.now());
     }

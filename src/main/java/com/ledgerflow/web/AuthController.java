@@ -5,6 +5,17 @@ import com.ledgerflow.dto.AuthDtos.ForgotPasswordRequest;
 import com.ledgerflow.dto.AuthDtos.LoginRequest;
 import com.ledgerflow.dto.AuthDtos.LoginResponse;
 import com.ledgerflow.dto.AuthDtos.MeResponse;
+import com.ledgerflow.dto.AuthDtos.MfaChallengeRequest;
+import com.ledgerflow.dto.AuthDtos.MfaChallengeResponse;
+import com.ledgerflow.dto.AuthDtos.MfaDisableRequest;
+import com.ledgerflow.dto.AuthDtos.MfaEnrollRequest;
+import com.ledgerflow.dto.AuthDtos.MfaEnrollResponse;
+import com.ledgerflow.dto.AuthDtos.MfaLoginResponse;
+import com.ledgerflow.dto.AuthDtos.MfaRecoverRequest;
+import com.ledgerflow.dto.AuthDtos.MfaRecoverResponse;
+import com.ledgerflow.dto.AuthDtos.MfaRecoveryCodesResponse;
+import com.ledgerflow.dto.AuthDtos.MfaStatusResponse;
+import com.ledgerflow.dto.AuthDtos.MfaVerifyRequest;
 import com.ledgerflow.dto.AuthDtos.ResetPasswordRequest;
 import com.ledgerflow.dto.AuthDtos.SessionView;
 import com.ledgerflow.dto.AuthDtos.SwitchWorkspaceRequest;
@@ -15,6 +26,7 @@ import com.ledgerflow.repository.UserSessionRepository;
 import com.ledgerflow.security.SessionAuthenticationFilter;
 import com.ledgerflow.security.TenantContextResolver;
 import com.ledgerflow.service.AuthService;
+import com.ledgerflow.service.MfaService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
@@ -41,21 +53,31 @@ import java.util.UUID;
 public class AuthController {
 
     private final AuthService authService;
+    private final MfaService mfaService;
     private final AppUserRepository userRepository;
     private final UserSessionRepository sessionRepository;
 
-    public AuthController(AuthService authService, AppUserRepository userRepository,
+    public AuthController(AuthService authService, MfaService mfaService,
+                          AppUserRepository userRepository,
                           UserSessionRepository sessionRepository) {
         this.authService = authService;
+        this.mfaService = mfaService;
         this.userRepository = userRepository;
         this.sessionRepository = sessionRepository;
     }
 
     @PostMapping("/auth/login")
-    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest req,
-                                               HttpServletRequest httpReq) {
+    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest req,
+                                   HttpServletRequest httpReq) {
         AuthService.LoginResult result = authService.login(
             req.emailOrUsername(), req.password(), httpReq);
+        // MFA gate: the password was right but a
+        // second factor is still required — no session cookie is issued
+        // with this body, only the opaque challenge token.
+        if (result.mfaRequired()) {
+            return ResponseEntity.ok(new MfaChallengeResponse(true,
+                result.enrolmentRequired(), result.challengeToken()));
+        }
         return ResponseEntity.ok()
             .header(HttpHeaders.SET_COOKIE, AuthService.sessionCookie(
                 result.rawSessionToken(), result.secureCookie(), false).toString())
@@ -82,6 +104,79 @@ public class AuthController {
     @PostMapping("/auth/reset-password")
     public ResponseEntity<Void> resetPassword(@Valid @RequestBody ResetPasswordRequest req) {
         authService.resetPassword(req.token(), req.newPassword());
+        return ResponseEntity.ok().build();
+    }
+
+    // ------------------------------------------------------------ MFA 
+    // The challenge endpoints (/mfa/challenge, /mfa/recover, /mfa/enroll
+    // and /mfa/verify with a challenge token) are permitAll in
+    // SecurityConfig: the caller holds no session yet, so the challenge
+    // token itself is the credential. Enrol/verify with a session are
+    // still CSRF-checked by CsrfCheckFilter like any other mutation.
+
+    @GetMapping("/auth/mfa/status")
+    public MfaStatusResponse mfaStatus() {
+        return mfaService.status(currentUser().getId());
+    }
+
+    @PostMapping("/auth/mfa/enroll")
+    public MfaEnrollResponse mfaEnroll(@Valid @RequestBody MfaEnrollRequest req) {
+        if (req.challengeToken() != null && !req.challengeToken().isBlank()) {
+            return mfaService.enrollWithChallenge(req.challengeToken());
+        }
+        return mfaService.enroll(currentUser().getId());
+    }
+
+    @PostMapping("/auth/mfa/verify")
+    public ResponseEntity<?> mfaVerify(@Valid @RequestBody MfaVerifyRequest req,
+                                       HttpServletRequest httpReq) {
+        if (req.challengeToken() != null && !req.challengeToken().isBlank()) {
+            MfaService.EnrolChallengeResult done = mfaService.verifyEnrolmentWithChallenge(
+                req.challengeToken(), req.code(), httpReq);
+            AuthService.LoginResult session = done.login();
+            return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, AuthService.sessionCookie(
+                    session.rawSessionToken(), session.secureCookie(), false).toString())
+                .body(new MfaLoginResponse(session.response().me(),
+                    session.response().csrfToken(), session.response().currentTenantId(),
+                    done.recoveryCodes()));
+        }
+        MfaRecoveryCodesResponse codes = mfaService.verifyEnrolment(
+            currentUser().getId(), req.code(), httpReq);
+        return ResponseEntity.ok(codes);
+    }
+
+    @PostMapping("/auth/mfa/challenge")
+    public ResponseEntity<LoginResponse> mfaChallenge(
+            @Valid @RequestBody MfaChallengeRequest req, HttpServletRequest httpReq) {
+        AuthService.LoginResult result = mfaService.completeChallenge(
+            req.challengeToken(), req.code(), httpReq);
+        return ResponseEntity.ok()
+            .header(HttpHeaders.SET_COOKIE, AuthService.sessionCookie(
+                result.rawSessionToken(), result.secureCookie(), false).toString())
+            .body(result.response());
+    }
+
+    @PostMapping("/auth/mfa/recover")
+    public ResponseEntity<MfaRecoverResponse> mfaRecover(
+            @Valid @RequestBody MfaRecoverRequest req, HttpServletRequest httpReq) {
+        MfaService.RecoverResult done = mfaService.recover(
+            req.challengeToken(), req.recoveryCode(), httpReq);
+        AuthService.LoginResult session = done.login();
+        return ResponseEntity.ok()
+            .header(HttpHeaders.SET_COOKIE, AuthService.sessionCookie(
+                session.rawSessionToken(), session.secureCookie(), false).toString())
+            .body(new MfaRecoverResponse(session.response().me(),
+                session.response().csrfToken(), session.response().currentTenantId(),
+                done.mfaReEnrolmentRequired()));
+    }
+
+    @PostMapping("/auth/mfa/disable")
+    public ResponseEntity<Void> mfaDisable(@Valid @RequestBody MfaDisableRequest req,
+                                           HttpServletRequest httpReq) {
+        Object sessionId = httpReq.getAttribute(SessionAuthenticationFilter.ATTR_SESSION_ID);
+        UUID current = sessionId instanceof UUID u ? u : null;
+        mfaService.disable(currentUser().getId(), req.password(), req.code(), current);
         return ResponseEntity.ok().build();
     }
 

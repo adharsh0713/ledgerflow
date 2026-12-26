@@ -107,4 +107,57 @@ public final class AuthDtos {
                                  UUID journalEntryId, Instant createdAt) {}
 
     public record DecideRequest(@NotBlank String reason) {}
+
+    // ------------------------------------------------------------ MFA 
+    /** Enrolment start. challengeToken is set only for the forced
+     * enrolment flow (a PLATFORM_ADMIN with no MFA yet, who has no
+     * session); an authenticated user leaves it null. */
+    public record MfaEnrollRequest(String challengeToken) {}
+
+    /** Returned once at enrolment start. The secret is shown once and
+     * never returned again; the otpauth URI is for copy-paste into an
+     * authenticator app (no QR library in v1). */
+    public record MfaEnrollResponse(String otpauthUri, String secret) {}
+
+    public record MfaVerifyRequest(
+        @NotBlank @jakarta.validation.constraints.Pattern(regexp = "\\d{6}",
+            message = "code must be 6 digits") String code,
+        String challengeToken) {}
+
+    /** Recovery codes, returned exactly once when enrolment completes. */
+    public record MfaRecoveryCodesResponse(List<String> recoveryCodes) {}
+
+    /** Enrolment completed via a challenge token: a full session plus
+     * the recovery codes, both returned once. */
+    public record MfaLoginResponse(MeResponse me, String csrfToken, UUID currentTenantId,
+                                   List<String> recoveryCodes) {}
+
+    public record MfaChallengeRequest(
+        @NotBlank String challengeToken,
+        @NotBlank @jakarta.validation.constraints.Pattern(regexp = "\\d{6}",
+            message = "code must be 6 digits") String code) {}
+
+    /** Login answer when the password was right but a second factor is
+     * still required: no session cookie is issued with this body. */
+    public record MfaChallengeResponse(boolean mfaRequired, boolean enrolmentRequired,
+                                       String challengeToken) {}
+
+    public record MfaRecoverRequest(
+        @NotBlank String challengeToken,
+        @NotBlank @jakarta.validation.constraints.Pattern(
+            regexp = "[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}",
+            message = "recovery code must look like XXXX-XXXX") String recoveryCode) {}
+
+    /** Recovery login: a full session. Re-enrolment is always required
+     * afterwards (the TOTP enrolment was cleared when the code was used). */
+    public record MfaRecoverResponse(MeResponse me, String csrfToken, UUID currentTenantId,
+                                     boolean mfaReEnrolmentRequired) {}
+
+    public record MfaDisableRequest(
+        @NotBlank String password,
+        @NotBlank @jakarta.validation.constraints.Pattern(regexp = "\\d{6}",
+            message = "code must be 6 digits") String code) {}
+
+    public record MfaStatusResponse(boolean mfaEnabled, boolean mfaRequired,
+                                    int recoveryCodesRemaining) {}
 }

@@ -63,6 +63,13 @@ public class SecurityConfig {
                     "/app.js", "/styles.css", "/favicon.ico").permitAll()
                 .requestMatchers("/api/v1/auth/login", "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password").permitAll()
+                // MFA challenge endpoints: the caller
+                // holds no session yet, so the challenge token itself is
+                // the credential. Enrol/verify with a session are still
+                // CSRF-checked; without a session or a valid challenge
+                // token the service layer rejects with 401.
+                .requestMatchers("/api/v1/auth/mfa/challenge", "/api/v1/auth/mfa/recover",
+                    "/api/v1/auth/mfa/enroll", "/api/v1/auth/mfa/verify").permitAll()
                 .requestMatchers("/api/v1/invitations/*/accept").permitAll()
                 .requestMatchers("/api/v1/**").authenticated()
                 .anyRequest().denyAll())

@@ -362,6 +362,54 @@
     <footer class="page-foot">
       <p class="caption-2 muted">LedgerFlow is a simulated settlement system. All data is synthetic, money is held in integer paise, and the fee is a fixed 2 percent. Nothing here moves real money.</p>
     </footer>
+    <section id="section-security" class="panel-section" hidden>
+      <div class="section-head">
+        <h2 class="heading-5">Security</h2>
+        <button class="btn btn-ghost" type="button" data-refresh="security">Refresh</button>
+      </div>
+      <p class="body-3 muted space-bottom">Two-factor authentication (TOTP) for your sign-in. The secret is encrypted on the server and the code is checked against your authenticator app; platform administrators must keep it on.</p>
+      <div id="mfa-status" class="card"></div>
+      <div class="card space-top" id="mfa-enroll-card" hidden>
+        <h3 class="title-2">Set up authenticator app</h3>
+        <p class="body-3 muted">Add the account to your authenticator app, then enter the 6-digit code to finish. Your recovery codes are shown once after that — save them somewhere safe.</p>
+        <button class="btn btn-primary" type="button" id="mfa-start-btn">Set up authenticator app</button>
+        <div id="mfa-setup" hidden>
+          <label class="field space-top">
+            <span class="field-label">Authenticator setup (copy into your app)</span>
+            <input id="mfa-uri" type="text" readonly>
+          </label>
+          <label class="field">
+            <span class="field-label">Secret (manual entry)</span>
+            <input id="mfa-secret" type="text" readonly>
+          </label>
+          <form id="mfa-setup-form" novalidate>
+            <label class="field">
+              <span class="field-label">Authenticator code</span>
+              <input id="mfa-setup-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6" required>
+            </label>
+            <button class="btn btn-primary" type="submit" id="mfa-setup-verify">Verify and turn on</button>
+          </form>
+        </div>
+        <div id="mfa-setup-codes-box" hidden>
+          <h3 class="title-2 space-top">Save your recovery codes</h3>
+          <p class="body-3 muted">Shown only once. Each code works once if you lose your authenticator.</p>
+          <pre id="mfa-setup-codes" class="code-block"></pre>
+        </div>
+      </div>
+      <div class="card space-top" id="mfa-disable-card" hidden>
+        <h3 class="title-2">Turn off two-factor authentication</h3>
+        <p class="body-3 muted">Needs your password and a current code. Platform administrators cannot turn it off. Your other sessions are signed out when you do this.</p>
+        <form id="mfa-disable-form" novalidate>
+          <div class="form-row">
+            <label class="field"><span class="field-label">Password</span>
+              <input id="mfa-disable-pass" type="password" autocomplete="current-password" required></label>
+            <label class="field"><span class="field-label">Authenticator code</span>
+              <input id="mfa-disable-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6" required></label>
+          </div>
+          <button class="btn btn-secondary" type="submit" id="mfa-disable-btn">Turn off two-factor authentication</button>
+        </form>
+      </div>
+    </section>
   </main>
 </div>
 

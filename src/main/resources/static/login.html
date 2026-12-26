@@ -72,6 +72,54 @@
       </form>
       <p id="invite-note" class="note-box space-top" role="status" hidden></p>
     </div>
+    <div id="mfa-box" hidden>
+      <h2 class="heading-5">Two-factor authentication</h2>
+      <p class="body-3 muted">Your password was accepted. Enter the 6-digit code from your authenticator app to finish signing in.</p>
+      <form id="mfa-form" novalidate>
+        <label class="field">
+          <span class="field-label">Authenticator code</span>
+          <input id="mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6" required>
+        </label>
+        <p id="mfa-error" class="error-text" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit" id="mfa-btn">Verify and sign in</button>
+      </form>
+      <p class="caption-2"><a href="#" id="mfa-recovery-link">Use a recovery code instead</a></p>
+      <form id="mfa-recovery-form" novalidate hidden>
+        <label class="field">
+          <span class="field-label">Recovery code</span>
+          <input id="mfa-recovery-code" type="text" autocomplete="off" placeholder="XXXX-XXXX" required>
+        </label>
+        <p class="caption-2 muted">A recovery code works once. Using one signs you in and clears your authenticator, so you will need to set it up again afterwards.</p>
+        <button class="btn btn-secondary btn-block" type="submit" id="mfa-recovery-btn">Sign in with recovery code</button>
+      </form>
+    </div>
+    <div id="mfa-enroll-box" hidden>
+      <h2 class="heading-5">Set up two-factor authentication</h2>
+      <p class="body-3 muted">Your platform-admin role requires two-factor authentication. Add the account below to your authenticator app, then enter the 6-digit code to finish signing in.</p>
+      <label class="field">
+        <span class="field-label">Authenticator setup (copy into your app)</span>
+        <input id="mfa-enroll-uri" type="text" readonly>
+      </label>
+      <label class="field">
+        <span class="field-label">Secret (manual entry)</span>
+        <input id="mfa-enroll-secret" type="text" readonly>
+      </label>
+      <form id="mfa-enroll-form" novalidate>
+        <label class="field">
+          <span class="field-label">Authenticator code</span>
+          <input id="mfa-enroll-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6" required>
+        </label>
+        <p id="mfa-enroll-error" class="error-text" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit" id="mfa-enroll-btn">Verify and sign in</button>
+      </form>
+      <p id="mfa-enroll-note" class="note-box space-top" role="status" hidden></p>
+    </div>
+    <div id="mfa-recovery-codes-box" hidden>
+      <h2 class="heading-5">Save your recovery codes</h2>
+      <p class="body-3 muted">These are shown only once. Each code works once if you lose your authenticator. Store them somewhere safe — not in this browser.</p>
+      <pre id="mfa-recovery-codes" class="code-block"></pre>
+      <button class="btn btn-primary btn-block" type="button" id="mfa-codes-done">I have saved them — continue to the console</button>
+    </div>
     <div class="demo-logins">
       <p class="caption-2">Demo logins</p>
       <button type="button" class="chip-btn" data-user="operator" data-pass="operator">operator / operator</button>

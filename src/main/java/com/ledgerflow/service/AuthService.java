@@ -1,6 +1,7 @@
 package com.ledgerflow.service;
 
 import com.ledgerflow.domain.AppUser;
+import com.ledgerflow.domain.MfaChallenge;
 import com.ledgerflow.domain.PasswordResetToken;
 import com.ledgerflow.domain.TenantMembership;
 import com.ledgerflow.domain.UserSession;
@@ -11,6 +12,7 @@ import com.ledgerflow.dto.AuthDtos.WorkspaceView;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.AppUserRepository;
 import com.ledgerflow.repository.MerchantUserAccessRepository;
+import com.ledgerflow.repository.MfaChallengeRepository;
 import com.ledgerflow.repository.PasswordResetTokenRepository;
 import com.ledgerflow.repository.PlatformUserRoleRepository;
 import com.ledgerflow.repository.TenantMembershipRepository;
@@ -49,6 +51,12 @@ import java.util.UUID;
  *       completed reset revokes all sessions.</li>
  *   <li>Rate limiting: 5 failed logins per (email, IP) in 15 minutes lock
  *       that key out; the account is also locked in the DB.</li>
+ *   <li>MFA gate: after the password check, a user
+ *       with MFA enabled — or a PLATFORM_ADMIN with no MFA enrolled —
+ *       gets NO session. Login returns an MFA challenge instead
+ *       (see {@link #login}); the session is issued only by
+ *       {@link com.ledgerflow.service.MfaService} after the second
+ *       factor (or a recovery code) verifies.</li>
  * </ul>
  * No bearer token or password is ever stored in browser storage: the
  * console uses the HttpOnly cookie plus an in-memory CSRF token.
@@ -70,6 +78,7 @@ public class AuthService {
     private final LoginRateLimiter rateLimiter;
     private final AuditService auditService;
     private final PlatformUserRoleRepository platformRoleRepository;
+    private final MfaChallengeRepository challengeRepository;
 
     public AuthService(AppUserRepository userRepository,
                        TenantMembershipRepository membershipRepository,
@@ -80,7 +89,8 @@ public class AuthService {
                        PasswordEncoder passwordEncoder,
                        LoginRateLimiter rateLimiter,
                        AuditService auditService,
-                       PlatformUserRoleRepository platformRoleRepository) {
+                       PlatformUserRoleRepository platformRoleRepository,
+                       MfaChallengeRepository challengeRepository) {
         this.userRepository = userRepository;
         this.membershipRepository = membershipRepository;
         this.accessRepository = accessRepository;
@@ -91,12 +101,36 @@ public class AuthService {
         this.rateLimiter = rateLimiter;
         this.auditService = auditService;
         this.platformRoleRepository = platformRoleRepository;
+        this.challengeRepository = challengeRepository;
     }
 
     // ---------------------------------------------------------------- login
     public record LoginResult(LoginResponse response, String rawSessionToken,
-                              String rawCsrfToken, boolean secureCookie) {}
+                              String rawCsrfToken, boolean secureCookie,
+                              boolean mfaRequired, boolean enrolmentRequired,
+                              String challengeToken) {
+        /** Normal (non-MFA) login result. */
+        public LoginResult(LoginResponse response, String rawSessionToken,
+                           String rawCsrfToken, boolean secureCookie) {
+            this(response, rawSessionToken, rawCsrfToken, secureCookie,
+                false, false, null);
+        }
 
+        /** MFA challenge result: no session was issued (all session fields null). */
+        public static LoginResult mfaChallenge(boolean enrolmentRequired, String challengeToken) {
+            return new LoginResult(null, null, null, false, true, enrolmentRequired, challengeToken);
+        }
+    }
+
+    /**
+     * Password check, then the MFA gate. A user with
+     * MFA enabled gets a LOGIN challenge; a PLATFORM_ADMIN with no MFA
+     * enrolled gets an ENROLMENT challenge. Either way NO session is
+     * issued here — {@link com.ledgerflow.service.MfaService} issues it
+     * after the second factor verifies. The challenge response carries
+     * no user identity beyond the opaque token, and a wrong/expired
+     * token later fails with the same generic 401 as a bad password.
+     */
     @Transactional
     public LoginResult login(String emailOrUsername, String password, HttpServletRequest req) {
         String key = (emailOrUsername == null ? "" : emailOrUsername.toLowerCase())
@@ -136,6 +170,42 @@ public class AuthService {
         rateLimiter.recordSuccess(key);
         user.setFailedLoginCount(0);
         user.setLockedUntil(null);
+        userRepository.save(user);
+
+        // MFA gate: the password was right, but no
+        // session is issued yet. lastLoginAt is updated only when the
+        // full login completes (issueSession), so a half-finished MFA
+        // login never looks like a successful sign-in.
+        if (user.isMfaEnabled() || requiresMfa(user.getId())) {
+            String rawChallenge = randomToken();
+            MfaChallenge challenge = new MfaChallenge();
+            challenge.setUserId(user.getId());
+            challenge.setTokenHash(IdempotencyService.sha256Hex(rawChallenge));
+            challenge.setPurpose(user.isMfaEnabled()
+                ? MfaChallenge.PURPOSE_LOGIN : MfaChallenge.PURPOSE_ENROLMENT);
+            challenge.setExpiresAt(Instant.now().plus(MfaService.CHALLENGE_TTL));
+            challengeRepository.save(challenge);
+            auditService.logRich("MFA_CHALLENGE_ISSUED", "AppUser", null,
+                "MFA challenge issued for " + user.getUsername(),
+                TenantContextHolder.DEFAULT_TENANT_ID, "SUCCESS", null,
+                "{\"ip\":\"" + clientIp(req).replace("\\", "").replace("\"", "") + "\"}");
+            return LoginResult.mfaChallenge(!user.isMfaEnabled(), rawChallenge);
+        }
+        return issueSession(user, req);
+    }
+
+    /** PLATFORM_ADMIN without MFA enrolled must enrol before any session. */
+    public boolean requiresMfa(UUID userId) {
+        return userPlatformRoles(userId).contains("PLATFORM_ADMIN");
+    }
+
+    /**
+     * Create a session for a user whose authentication is complete
+     * (password + MFA, where MFA applies). Also used by MfaService
+     * after a challenge / recovery / enrolment verification succeeds.
+     */
+    @Transactional
+    public LoginResult issueSession(AppUser user, HttpServletRequest req) {
         user.setLastLoginAt(Instant.now());
         userRepository.save(user);
 
@@ -202,6 +272,18 @@ public class AuthService {
     @Transactional
     public void revokeAllSessions(UUID userId) {
         for (UserSession s : sessionRepository.findByUserIdAndRevokedFalse(userId)) {
+            s.setRevoked(true);
+            sessionRepository.save(s);
+        }
+    }
+
+    /** Revoke every session except the caller's own (e.g. after MFA is
+     * disabled: the current session stays valid, any other session —
+     * including one an attacker may hold — does not). */
+    @Transactional
+    public void revokeAllSessionsExcept(UUID userId, UUID keepSessionId) {
+        for (UserSession s : sessionRepository.findByUserIdAndRevokedFalse(userId)) {
+            if (keepSessionId != null && s.getId().equals(keepSessionId)) continue;
             s.setRevoked(true);
             sessionRepository.save(s);
         }

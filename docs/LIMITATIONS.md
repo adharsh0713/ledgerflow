@@ -19,6 +19,22 @@
   sessions and CSRF (Phase 1), but the demo users (`operator`,
   `auditor`, `merchant`) still exist with demo passwords in the
   default tenant. Use a real identity provider in production.
+- **MFA gates the cookie login only.** HTTP Basic
+  and API-credential auth have no TOTP channel and are unchanged in
+  v1, so a PLATFORM_ADMIN's Basic credentials still authenticate
+  without a second factor (threat-model T17). Closing that needs a
+  per-credential MFA decision; it was deliberately not a silent break
+  of API clients, which use Basic as operator.
+- **TOTP secrets are encrypted with an ephemeral key unless
+  `LEDGERFLOW_TOTP_ENCRYPTION_KEY` is set.** The
+  until a key is configured, every MFA enrolment is lost on
+  restart/redeploy;
+  affected users sign back in with a recovery code (or the
+  platform-admin break-glass reset) and re-enrol. Rotating the key
+  invalidates all enrolments; there is no re-keying procedure yet.
+  Recovery codes never expire on their own — they live until used or
+  until the enrolment changes — so they must be stored safely by the
+  user.
 - **Console is a demo UI, not a full product.** A static role-based
   console (`console.html` + `app.js`) is served by the app for merchants,
   payments, ledger, settlements, reconciliation and exceptions. The

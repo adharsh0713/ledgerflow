@@ -79,6 +79,7 @@ public class MfaService {
     private final TotpService totpService;
     private final TotpSecretEncryption secretEncryption;
     private final AuthService authService;
+    private final FailedAttemptRecorder failureRecorder;
 
     public MfaService(AppUserRepository userRepository,
                       MfaChallengeRepository challengeRepository,
@@ -88,7 +89,8 @@ public class MfaService {
                       AuditService auditService,
                       TotpService totpService,
                       TotpSecretEncryption secretEncryption,
-                      AuthService authService) {
+                      AuthService authService,
+                      FailedAttemptRecorder failureRecorder) {
         this.userRepository = userRepository;
         this.challengeRepository = challengeRepository;
         this.recoveryCodeRepository = recoveryCodeRepository;
@@ -98,6 +100,7 @@ public class MfaService {
         this.totpService = totpService;
         this.secretEncryption = secretEncryption;
         this.authService = authService;
+        this.failureRecorder = failureRecorder;
     }
 
     // ---------------------------------------------------------------- status
@@ -162,8 +165,21 @@ public class MfaService {
                                        List<String> recoveryCodes) {}
 
     private List<String> completeEnrolment(AppUser user, String code, HttpServletRequest req) {
+        if (user.isMfaEnabled()) {
+            // Re-verifying an enabled account used to silently delete
+            // all 10 recovery codes and issue fresh ones (review
+            // finding, Important 1). The enrol-start path already
+            // 409s this case; the verify path must match it, for both
+            // the session and the forced-enrolment challenge callers.
+            throw ApiException.conflict("MFA is already enabled; disable it first to re-enrol");
+        }
         String rateKey = rateKey(user.getId(), req);
-        if (rateLimiter.isLockedOut(rateKey)) {
+        // The DB lock is the durable enforcement: the in-memory
+        // limiter is keyed by (user, IP) and the IP varies behind
+        // proxies, so a fresh key defeats it on its own (review finding,
+        // review). The lock is set by FailedAttemptRecorder, which
+        // commits in its own transaction.
+        if (rateLimiter.isLockedOut(rateKey) || user.isLocked()) {
             throw ApiException.unauthorized("Invalid verification code");
         }
         if (user.getTotpSecretEncrypted() == null) {
@@ -180,8 +196,8 @@ public class MfaService {
                 "Enrolment secret is no longer valid; start enrolment again");
         }
         if (!totpService.verifyCode(secret, code, totpService.now())) {
-            recordMfaFailure(user, rateKey);
-            auditMfaFailure("MFA_VERIFY_FAILED", req);
+            failureRecorder.record(user, rateKey, "MFA_VERIFY_FAILED",
+                "Failed MFA attempt", "INVALID_MFA_CODE", AuthService.clientIp(req));
             throw ApiException.unauthorized("Invalid verification code");
         }
         recordMfaSuccess(user, rateKey);
@@ -209,7 +225,8 @@ public class MfaService {
             throw ApiException.unauthorized(GENERIC_401);
         }
         String rateKey = rateKey(user.getId(), req);
-        if (rateLimiter.isLockedOut(rateKey)) {
+        // DB lock as well as the in-memory limiter (see completeEnrolment).
+        if (rateLimiter.isLockedOut(rateKey) || user.isLocked()) {
             throw ApiException.unauthorized(GENERIC_401);
         }
         boolean ok = false;
@@ -218,12 +235,14 @@ public class MfaService {
             ok = totpService.verifyCode(secret, code, totpService.now());
         } catch (IllegalStateException ex) {
             // Undecryptable secret (ephemeral key lost on restart): fail
-            // closed like a wrong code. Recovery codes are the way back.
-            ok = false;
+            // closed like a wrong code, but do NOT consume the user's
+            // failure budget — an infrastructure failure is not a guess
+            // (review finding, Minor 7). Recovery codes are the way back.
+            throw ApiException.unauthorized(GENERIC_401);
         }
         if (!ok) {
-            recordMfaFailure(user, rateKey);
-            auditMfaFailure("MFA_CHALLENGE_FAILED", req);
+            failureRecorder.record(user, rateKey, "MFA_CHALLENGE_FAILED",
+                "Failed MFA attempt", "INVALID_MFA_CODE", AuthService.clientIp(req));
             throw ApiException.unauthorized(GENERIC_401);
         }
         recordMfaSuccess(user, rateKey);
@@ -244,7 +263,8 @@ public class MfaService {
         MfaChallenge challenge = resolveChallenge(rawToken, MfaChallenge.PURPOSE_LOGIN);
         AppUser user = requireUser(challenge.getUserId());
         String rateKey = rateKey(user.getId(), req);
-        if (rateLimiter.isLockedOut(rateKey)) {
+        // DB lock as well as the in-memory limiter (see completeEnrolment).
+        if (rateLimiter.isLockedOut(rateKey) || user.isLocked()) {
             throw ApiException.unauthorized(GENERIC_401);
         }
         String normalized = recoveryCode == null ? "" : recoveryCode.trim().toUpperCase();
@@ -257,8 +277,8 @@ public class MfaService {
             }
         }
         if (match == null) {
-            recordMfaFailure(user, rateKey);
-            auditMfaFailure("MFA_RECOVER_FAILED", req);
+            failureRecorder.record(user, rateKey, "MFA_RECOVER_FAILED",
+                "Failed MFA attempt", "INVALID_MFA_CODE", AuthService.clientIp(req));
             throw ApiException.unauthorized(GENERIC_401);
         }
         match.setUsed(true);
@@ -284,7 +304,7 @@ public class MfaService {
     /** Disable MFA: requires the password plus a current code. */
     @Transactional
     public void disable(UUID userId, String password, String code,
-                        UUID currentSessionId) {
+                        UUID currentSessionId, HttpServletRequest req) {
         AppUser user = requireUser(userId);
         if (authService.requiresMfa(userId)) {
             throw ApiException.forbidden("Platform administrators must keep MFA enabled");
@@ -300,16 +320,32 @@ public class MfaService {
         if (user.getTotpSecretEncrypted() == null) {
             throw ApiException.badRequest("No MFA enrolment to disable");
         }
+        String rateKey = rateKey(user.getId(), req);
+        // DB lock as well as the in-memory limiter (see completeEnrolment).
+        if (rateLimiter.isLockedOut(rateKey) || user.isLocked()) {
+            throw ApiException.unauthorized("Invalid verification code");
+        }
         boolean ok;
+        boolean decryptFailed = false;
         try {
             String secret = secretEncryption.decrypt(user.getTotpSecretEncrypted());
             ok = totpService.verifyCode(secret, code, totpService.now());
         } catch (IllegalStateException ex) {
+            // Undecryptable secret (ephemeral key lost on restart): fail
+            // closed without consuming the failure budget — same rule
+            // as completeChallenge (review finding, Minor 7). A wrong
+            // code below IS a guess and is rate-limited (Important 2).
             ok = false;
+            decryptFailed = true;
         }
         if (!ok) {
+            if (!decryptFailed) {
+                failureRecorder.record(user, rateKey, "MFA_DISABLE_FAILED",
+                    "Failed MFA attempt", "INVALID_MFA_CODE", AuthService.clientIp(req));
+            }
             throw ApiException.unauthorized("Invalid verification code");
         }
+        recordMfaSuccess(user, rateKey);
         clearMfa(user);
         authService.revokeAllSessionsExcept(userId, currentSessionId);
         auditService.logRich("MFA_DISABLED", "AppUser", user.getId().toString(),
@@ -359,28 +395,11 @@ public class MfaService {
         return "mfa:" + userId + "|" + AuthService.clientIp(req);
     }
 
-    /** Mirror the login path: limiter + DB failed-login count / lock. */
-    private void recordMfaFailure(AppUser user, String rateKey) {
-        rateLimiter.recordFailure(rateKey);
-        user.setFailedLoginCount(user.getFailedLoginCount() + 1);
-        if (user.getFailedLoginCount() >= LoginRateLimiter.MAX_ATTEMPTS) {
-            user.setLockedUntil(Instant.now().plus(LoginRateLimiter.WINDOW));
-        }
-        userRepository.save(user);
-    }
-
     private void recordMfaSuccess(AppUser user, String rateKey) {
         rateLimiter.recordSuccess(rateKey);
         user.setFailedLoginCount(0);
         user.setLockedUntil(null);
         userRepository.save(user);
-    }
-
-    /** Failed MFA audit rows never carry the user id (same rule as LOGIN_FAILED). */
-    private void auditMfaFailure(String action, HttpServletRequest req) {
-        auditService.logRich(action, "AppUser", null, "Failed MFA attempt",
-            TenantContextHolder.DEFAULT_TENANT_ID, "DENIED", "INVALID_MFA_CODE",
-            "{\"ip\":\"" + AuthService.clientIp(req).replace("\\", "").replace("\"", "") + "\"}");
     }
 
     /** Clear enrolment state (secret + recovery codes). Sessions are untouched here. */

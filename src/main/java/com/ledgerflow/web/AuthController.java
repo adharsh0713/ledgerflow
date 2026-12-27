@@ -1,6 +1,7 @@
 package com.ledgerflow.web;
 
 import com.ledgerflow.domain.AppUser;
+import com.ledgerflow.dto.AuthDtos.CsrfTokenResponse;
 import com.ledgerflow.dto.AuthDtos.ForgotPasswordRequest;
 import com.ledgerflow.dto.AuthDtos.LoginRequest;
 import com.ledgerflow.dto.AuthDtos.LoginResponse;
@@ -30,6 +31,7 @@ import com.ledgerflow.service.MfaService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -176,8 +178,26 @@ public class AuthController {
                                            HttpServletRequest httpReq) {
         Object sessionId = httpReq.getAttribute(SessionAuthenticationFilter.ATTR_SESSION_ID);
         UUID current = sessionId instanceof UUID u ? u : null;
-        mfaService.disable(currentUser().getId(), req.password(), req.code(), current);
+        mfaService.disable(currentUser().getId(), req.password(), req.code(), current, httpReq);
         return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Rotate the CSRF token for the current session. The login flow
+     * hands the token to the browser in JS memory, but the redirect
+     * to /console.html is a full page load that wipes it — so the
+     * console fetches a fresh one here before its first write after
+     * a reload (Bug 1: without this, every console write 403s). GET
+     * is exempt from the CSRF check already; the session cookie is
+     * the credential. 401 when there is no session.
+     */
+    @GetMapping("/auth/csrf")
+    public CsrfTokenResponse csrf(HttpServletRequest httpReq) {
+        Object sessionId = httpReq.getAttribute(SessionAuthenticationFilter.ATTR_SESSION_ID);
+        if (!(sessionId instanceof UUID id)) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "Session expired");
+        }
+        return new CsrfTokenResponse(authService.rotateCsrfToken(id));
     }
 
     @GetMapping("/me")

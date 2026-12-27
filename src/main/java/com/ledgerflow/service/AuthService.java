@@ -25,6 +25,7 @@ import com.ledgerflow.security.Permissions;
 import com.ledgerflow.security.TenantContextHolder;
 import com.ledgerflow.security.TenantContextResolver;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -87,6 +88,7 @@ public class AuthService {
     private final PlatformUserRoleRepository platformRoleRepository;
     private final MfaChallengeRepository challengeRepository;
     private final MailService mailService;
+    private final FailedAttemptRecorder failureRecorder;
 
     public AuthService(AppUserRepository userRepository,
                        TenantMembershipRepository membershipRepository,
@@ -99,7 +101,8 @@ public class AuthService {
                        AuditService auditService,
                        PlatformUserRoleRepository platformRoleRepository,
                        MfaChallengeRepository challengeRepository,
-                       MailService mailService) {
+                       MailService mailService,
+                       FailedAttemptRecorder failureRecorder) {
         this.userRepository = userRepository;
         this.membershipRepository = membershipRepository;
         this.accessRepository = accessRepository;
@@ -112,6 +115,7 @@ public class AuthService {
         this.platformRoleRepository = platformRoleRepository;
         this.challengeRepository = challengeRepository;
         this.mailService = mailService;
+        this.failureRecorder = failureRecorder;
     }
 
     // ---------------------------------------------------------------- login
@@ -153,27 +157,17 @@ public class AuthService {
         boolean ok = user != null && "ACTIVE".equals(user.getStatus()) && !user.isLocked()
             && passwordEncoder.matches(password, user.getPasswordHash());
         if (!ok) {
-            rateLimiter.recordFailure(key);
-            if (user != null) {
-                user.setFailedLoginCount(user.getFailedLoginCount() + 1);
-                if (user.getFailedLoginCount() >= LoginRateLimiter.MAX_ATTEMPTS) {
-                    user.setLockedUntil(Instant.now().plus(LoginRateLimiter.WINDOW));
-                }
-                userRepository.save(user);
-            }
-            // Phase 5: the audit row must NOT leak whether the account
-            // exists. The entity id used to be the user id when the user
-            // existed and null otherwise, so anyone able to read audit
-            // events could enumerate accounts from LOGIN_FAILED rows.
-            // entityId is therefore always null here; the attempted
-            // identifier is in details in both cases (it cannot
-            // distinguish existing from non-existing accounts), and the
+            // Durable recording (FailedAttemptRecorder, REQUIRES_NEW):
+            // this method is @Transactional and throws below, which
+            // used to roll the count/lock/audit row back, so the DB
+            // lock never engaged. The audit row must NOT leak whether
+            // the account exists: the entity id is always null; the
+            // attempted identifier is in details in both cases, and the
             // client IP goes in metadata so brute force is detectable.
             // The attempted password is never logged anywhere.
-            auditService.logRich("LOGIN_FAILED", "AppUser", null,
-                "Failed login for " + emailOrUsername,
-                TenantContextHolder.DEFAULT_TENANT_ID, "DENIED", "INVALID_CREDENTIALS",
-                "{\"ip\":\"" + clientIp(req).replace("\\", "").replace("\"", "") + "\"}");
+            failureRecorder.record(user, key, "LOGIN_FAILED",
+                "Failed login for " + emailOrUsername, "INVALID_CREDENTIALS",
+                clientIp(req));
             // Generic message on purpose: never reveal whether the account exists.
             throw ApiException.unauthorized("Invalid email or password");
         }
@@ -239,6 +233,27 @@ public class AuthService {
             "SUCCESS", null, null);
         return new LoginResult(new LoginResponse(me, rawCsrf, session.getCurrentTenantId()),
             rawSession, rawCsrf, req.isSecure());
+    }
+
+    /**
+     * Issue a fresh CSRF token for an existing session and return the
+     * raw token (only its hash is stored, so the login-time token
+     * cannot be re-issued after a page reload). The console calls
+     * GET /auth/csrf lazily before its first write after a reload:
+     * login sets the token in an in-memory JS variable, but the
+     * redirect to /console.html is a full page load that wipes it, so
+     * without rotation every console write 403s. Rotating does not
+     * audit: it is a token refresh, not an authentication event.
+     * 401 when the session does not exist.
+     */
+    @Transactional
+    public String rotateCsrfToken(UUID sessionId) {
+        UserSession session = sessionRepository.findById(sessionId)
+            .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Session expired"));
+        String rawCsrf = randomToken();
+        session.setCsrfTokenHash(IdempotencyService.sha256Hex(rawCsrf));
+        sessionRepository.save(session);
+        return rawCsrf;
     }
 
     /** Build the Set-Cookie header value for a fresh session. */

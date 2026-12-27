@@ -73,8 +73,9 @@ secrets or card data, so logging them is safe.
    event" on its own would strand a crashed worker's `CLAIMED` rows
    forever — nothing would ever move them back to `PENDING`. The
    claim predicate therefore covers both shapes the lease exists
-   for: `PENDING` rows (never claimed, or failed back with the lease
-   released) **and** `CLAIMED` rows whose lease has expired. That is
+   for: `PENDING` rows (never claimed, or failed back with a retry
+   delay — see step 4, whose `claimed_until` is in the future until
+   the delay passes) **and** `CLAIMED` rows whose lease has expired. That is
    what the lease paragraph below ("a stale worker's lease expires
    and a second worker can safely reclaim the event") requires, and
    it is what `findOldestClaimableForUpdate` implements.
@@ -85,8 +86,12 @@ secrets or card data, so logging them is safe.
    worker — a stale worker must never overwrite a later successful
    result. The claim fields are kept as the delivery record.
 4. **Fail:** on a deliverable failure, set the event back to
-   `PENDING` with the lease released (`claimed_by`/`claimed_until`
-   cleared) so the next poll retries it; after 5 attempts
+   `PENDING` with a retry delay (`claimed_until` = now + 30 s ×
+   2^(attempt−1): 30 s, 60 s, 120 s, 240 s), so the next poll does
+   not retry it immediately — a deterministically failing delivery
+   used to burn all 5 attempts in ~2.5 minutes. The claim predicate
+   skips `PENDING` rows whose `claimed_until` is in the future, so
+   no SQL change was needed; after 5 attempts
    (`OutboxService.MAX_ATTEMPTS`) set it to `FAILED`, log
    `OUTBOX_FAILED` at ERROR for operator attention, and never delete
    it: it is the audit trail of what was owed.

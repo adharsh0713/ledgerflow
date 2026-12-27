@@ -51,9 +51,17 @@
   user's MFA, recovery codes and outstanding challenges and revokes
   all their sessions — for a lost authenticator with no recovery codes
   left. Audited as `MFA_ADMIN_RESET`.
-- **Rate limiting:** failed TOTP / recovery attempts count toward the
-  existing login rate limiter (key `mfa:<userId>|<ip>`, 5 failures in
-  15 minutes) and the DB account lock, exactly like failed passwords.
+- **Rate limiting:** failed TOTP / recovery / disable attempts count
+  toward the existing login rate limiter (key `mfa:<userId>|<ip>`, 5
+  failures in 15 minutes) and the DB account lock, exactly like failed
+  passwords. The failure is recorded by `FailedAttemptRecorder` in its
+  own transaction (REQUIRES_NEW), so the DB count, the lock and the
+  audit row commit even though the failing request then throws; the
+  in-transaction recording used to roll back, leaving zero failure
+  audit rows and a rate limit the 6th attempt walked straight past.
+  The MFA paths also consult the DB lock directly (`user.isLocked()`),
+  so the lock holds even when the in-memory limiter key differs
+  (e.g. the caller's IP varies behind an egress proxy).
 - **Secret storage:** TOTP secrets are NEVER stored in plaintext —
   AES-256-GCM ciphertexts (fresh 12-byte IV per enrolment) in
   `app_users.totp_secret_encrypted`. The key comes from the

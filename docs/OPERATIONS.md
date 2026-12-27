@@ -93,9 +93,14 @@ bash demo/demo.sh        # end-to-end demo
   any already-enrolled users to re-enrol (their old enrolments stay
   undecryptable). Do not reuse a key from another system and never put
   the value in git, docs, or chat.
-- **MFA locked out:** failed TOTP/recovery attempts share the login
+- **MFA locked out:** failed TOTP/recovery/disable attempts share the login
   rate limiter (5 per `mfa:<user>|<ip>` in 15 min) and the DB account
-  lock. A locked user waits out the 15 minutes or, if they cannot wait
+  lock. Failures are recorded in their own transaction
+  (`FailedAttemptRecorder`, REQUIRES_NEW), so the count, the lock and
+  the `MFA_*_FAILED` audit rows commit even though the failing
+  request then throws; the MFA paths also consult the DB lock
+  directly, so the lock holds even when the in-memory key differs
+  (varying client IP). A locked user waits out the 15 minutes or, if they cannot wait
   and have no recovery code, the break-glass reset does NOT clear the
   lock — the lock is on the account, not the MFA state. (Recorded
   honestly: the reset clears MFA and sessions, not `locked_until`;

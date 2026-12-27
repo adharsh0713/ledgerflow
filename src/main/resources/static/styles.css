@@ -94,8 +94,12 @@ button:disabled { cursor: not-allowed; opacity: 0.6; }
 .brand-name { font-size: 20px; line-height: 28px; font-weight: 700; margin: 0; }
 .topbar-right { display: flex; align-items: center; gap: 12px; }
 .tabs {
-  max-width: 1120px; margin: 0 auto; padding: 12px 24px 0;
-  display: flex; gap: 4px; overflow-x: auto;
+  max-width: 1120px; margin: 0 auto; padding: 12px 24px 8px;
+  display: flex; flex-wrap: wrap; gap: 4px;
+  /* Bug 3: the operator's 12 tabs exceeded 1120px, so overflow-x:
+     auto made the nav scroll sideways and cut labels off
+     ("Audit Lo…"). Tabs now wrap to a second row, each label whole.
+     The bar lives in the sticky header, so it grows taller instead. */
 }
 .tab {
   border: 1px solid transparent; background: transparent; border-radius: 8px 8px 0 0;

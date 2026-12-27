@@ -16,6 +16,15 @@ authenticated by the cookie need the `X-CSRF-Token` header. HTTP
 Basic with the same DB credentials is kept for API clients and is
 NOT gated by MFA (see below).
 
+- `GET /api/v1/auth/csrf` → 200 `{csrfToken}`. Rotates the session's
+  CSRF token and returns the raw token (only its hash is stored).
+  The console fetches it before its first write after a page reload:
+  the login-time token lives only in JS memory and the redirect to
+  /console.html wipes it, so without this every console write 403s.
+  A failed refresh is non-fatal client-side — the MFA challenge
+  paths run without a session and keep working token-less. 401 with
+  no session. No audit row: a token refresh is not an auth event.
+
 When the password is right but a second factor is still required,
 login returns 200 with NO session cookie:
 
@@ -35,7 +44,8 @@ MFA is enabled for this user; complete it with the challenge below.
   enrolment; with a challenge token it also issues the session:
   `{me, csrfToken, currentTenantId, recoveryCodes}` + `Set-Cookie`.
   Wrong code → 401 `Invalid verification code`. No enrolment in
-  progress → 400.
+  progress → 400. Already enabled → 409 (re-verifying does not
+  rotate the recovery codes).
 - `POST /api/v1/auth/mfa/challenge {challengeToken, code}` → 200
   `{me, csrfToken, currentTenantId}` + `Set-Cookie`. Wrong, expired
   or already-used token, or wrong code → 401 `Invalid email or
@@ -52,16 +62,24 @@ MFA is enabled for this user; complete it with the challenge below.
 - `POST /api/v1/auth/mfa/disable {password, code}` → 200. Needs the
   password plus a current code; revokes the user's other sessions.
   `PLATFORM_ADMIN` → 403 (admins must keep MFA enabled). MFA off →
-  409.
+  409. Repeated wrong codes are rate-limited like the other TOTP
+  paths (5 per `mfa:<user>|<ip>` in 15 min) and count toward the DB
+  account lock.
 - `POST /api/v1/platform/users/{userId}/mfa/reset` → 200.
   PLATFORM_ADMIN only. Break-glass: clears the user's MFA, recovery
   codes and outstanding challenges and revokes all their sessions
   (lost authenticator + no recovery codes left). Audited as
   `MFA_ADMIN_RESET`.
 
-Rate limiting: failed TOTP / recovery attempts count toward the
+Rate limiting: failed TOTP / recovery / disable attempts count toward the
 login rate limiter (5 per `mfa:<user>|<ip>` in 15 min) and the DB
-account lock. TOTP is RFC 6238 (HMAC-SHA1, 30 s step, 6 digits, ±1
+account lock. Failures are recorded by `FailedAttemptRecorder` in its
+own transaction (REQUIRES_NEW), so the DB count, the lock and the
+audit row survive the 401 that follows; the in-transaction recording
+used to roll back (zero failure audit rows; the 6th attempt with the
+correct code succeeded). The MFA paths also
+consult the DB lock directly, so the lock holds even when the
+in-memory limiter key differs (varying client IP). TOTP is RFC 6238 (HMAC-SHA1, 30 s step, 6 digits, ±1
 step window). Secret encryption key: `LEDGERFLOW_TOTP_ENCRYPTION_KEY`
 (Base64, 32 bytes); unset → an ephemeral key is generated at startup
 and enrolments do NOT survive a restart/redeploy — see
@@ -203,7 +221,11 @@ without reading a byte, and a chunked/unknown-length body is rejected
 as soon as the read passes the cap, so no more than 1 MB + 1 byte is
 ever buffered. Over the cap: **413** with code
 `REQUEST_BODY_TOO_LARGE` and the standard error shape
-(`correlationId` + `X-Correlation-Id` header). The cap sits ~250x
+(`correlationId` + `X-Correlation-Id` header). A malformed
+Content-Type charset (e.g. `charset=bogus`) is a **400**
+`Invalid character set in Content-Type header`, same error shape
+without a `code` field — it used to escape as a 500 from the
+cached-body reader. The cap sits ~250x
 above the largest legitimate JSON body (the largest bounded string
 field in any request DTO is 2,000 chars; see the filter javadoc).
 Multipart uploads keep their separate 20 MB cap; GETs, non-JSON
@@ -217,7 +239,7 @@ POST /api/v1/settlements          # OPERATOR, Idempotency-Key supported
 #         cutoffAt, cutoffTimezone:"Asia/Kolkata",
 #         cutoffPolicy:"PERIOD_END_23_59_59_ASIA_KOLKATA", createdAt}
 
-GET /api/v1/settlements/{id}      # any role
+GET /api/v1/settlements/{id}      # any role — {id} is the batch UUID or the batch reference (STL-...); unknown either way → 404
 
 POST /api/v1/settlements/preview  # OPERATOR, AUDITOR, MERCHANT_VIEWER (own merchant)
 {"merchantId":"<uuid>","periodStart":"2026-12-01","periodEnd":"2026-12-03"}

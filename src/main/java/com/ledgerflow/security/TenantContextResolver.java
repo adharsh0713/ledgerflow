@@ -49,7 +49,7 @@ public class TenantContextResolver {
     /** Current principal's username/email for audit display, or "system". */
     public static String currentActorName() {
         LedgerFlowPrincipal p = currentPrincipal();
-        if (p != null) return p.isApiCredential() ? p.getUsername() : p.getUsername();
+        if (p != null) return p.getUsername();
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getName())
             ? auth.getName() : "system";

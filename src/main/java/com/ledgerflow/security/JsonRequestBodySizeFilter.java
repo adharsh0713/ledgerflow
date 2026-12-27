@@ -102,6 +102,28 @@ public class JsonRequestBodySizeFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
+        // The charset is validated here, before the request is wrapped:
+        // a bogus charset (e.g. charset=bogus) used to escape as a 500
+        // from CachedBodyRequest.getReader, because Charset.forName
+        // throws (review finding, Minor 6). A malformed Content-Type
+        // is a client error — 400 with the standard error shape, no
+        // code field, matching the GlobalExceptionHandler's 400s. The
+        // bogus value is never logged.
+        // The charset is parsed from the raw Content-Type header, NOT
+        // from getCharacterEncoding(): in Tomcat that returns null
+        // for a bogus charset, so the check never fired live (found
+        // 2026-12-07 — the bogus charset still 500s on the live app
+        // even though the unit test, whose mock reports the charset,
+        // passed). The header is the source of truth either way.
+        String charset = extractCharset(request.getContentType());
+        if (charset != null) {
+            try {
+                java.nio.charset.Charset.forName(charset);
+            } catch (IllegalArgumentException ex) {
+                rejectBadCharset(response, request.getRequestURI());
+                return;
+            }
+        }
         String path = request.getRequestURI();
         long declared = request.getContentLengthLong();
         if (declared > maxJsonBodyBytes) {
@@ -169,6 +191,48 @@ public class JsonRequestBodySizeFilter extends OncePerRequestFilter {
             + "}");
     }
 
+    /**
+     * 400 for a malformed Content-Type charset. Same error shape as
+     * {@link #reject} but no {@code code} field, matching the
+     * GlobalExceptionHandler's 400s; the bogus charset is never logged.
+     */
+    /**
+     * The charset parameter of a Content-Type header, or null when
+     * there is none. Parsed from the raw header value: the container's
+     * {@code getCharacterEncoding()} returns null for a bogus charset
+     * (Tomcat), which would silently skip validation. Quoted values
+     * are unquoted; matching is case-insensitive.
+     */
+    static String extractCharset(String contentType) {
+        if (contentType == null) return null;
+        for (String param : contentType.split(";")) {
+            String p = param.trim();
+            if (p.length() > 8 && p.regionMatches(true, 0, "charset=", 0, 8)) {
+                String value = p.substring(8).trim();
+                if (value.length() > 1 && value.startsWith("\"") && value.endsWith("\"")) {
+                    value = value.substring(1, value.length() - 1);
+                }
+                return value.isEmpty() ? null : value;
+            }
+        }
+        return null;
+    }
+
+    private void rejectBadCharset(HttpServletResponse response, String path) throws IOException {
+        String correlationId = UUID.randomUUID().toString();
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        response.setContentType("application/json");
+        response.setHeader("X-Correlation-Id", correlationId);
+        response.getWriter().write("{"
+            + "\"timestamp\":\"" + Instant.now() + "\","
+            + "\"status\":400,"
+            + "\"error\":\"Bad Request\","
+            + "\"message\":\"Invalid character set in Content-Type header\","
+            + "\"path\":\"" + escapeJson(path) + "\","
+            + "\"correlationId\":\"" + correlationId + "\""
+            + "}");
+    }
+
     private static String escapeJson(String value) {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
@@ -222,6 +286,9 @@ public class JsonRequestBodySizeFilter extends OncePerRequestFilter {
 
         @Override
         public BufferedReader getReader() {
+            // The charset was validated upstream in doFilterInternal
+            // (a bogus charset is rejected with a 400 before the
+            // request is wrapped), so forName cannot throw here.
             String charset = getCharacterEncoding();
             java.nio.charset.Charset cs = charset == null
                 ? StandardCharsets.UTF_8 : java.nio.charset.Charset.forName(charset);

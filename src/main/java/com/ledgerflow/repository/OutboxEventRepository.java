@@ -6,13 +6,10 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> {
-    List<OutboxEvent> findByTenantIdAndStatusOrderByCreatedAtAsc(UUID tenantId, String status);
-
     /**
      * Oldest event this worker may claim, row-locked for the caller's
      * transaction. The predicate covers the two claimable shapes in

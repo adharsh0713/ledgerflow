@@ -27,6 +27,8 @@ public final class AuthDtos {
 
     public record LoginResponse(MeResponse me, String csrfToken, UUID currentTenantId) {}
 
+    public record CsrfTokenResponse(String csrfToken) {}
+
     public record ForgotPasswordRequest(@NotBlank @Email String email) {}
 
     public record ResetPasswordRequest(@NotBlank String token,

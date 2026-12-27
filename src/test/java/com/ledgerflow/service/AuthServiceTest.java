@@ -3,6 +3,7 @@ package com.ledgerflow.service;
 import com.ledgerflow.domain.AppUser;
 import com.ledgerflow.domain.PasswordResetToken;
 import com.ledgerflow.domain.TenantMembership;
+import com.ledgerflow.domain.UserSession;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.mail.MailService;
 import com.ledgerflow.repository.AppUserRepository;
@@ -25,6 +26,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -69,14 +71,16 @@ class AuthServiceTest {
                                 MailService mail) {
         TenantMembershipRepository memberships = mock(TenantMembershipRepository.class);
         when(memberships.findByUserId(any())).thenReturn(List.of());
+        LoginRateLimiter limiter = new LoginRateLimiter();
+        AuditService audit = mock(AuditService.class);
         return new AuthService(users, memberships,
             mock(MerchantUserAccessRepository.class),
             mock(TenantRepository.class),
             mock(UserSessionRepository.class),
             resets == null ? mock(PasswordResetTokenRepository.class) : resets,
-            encoder, new LoginRateLimiter(), mock(AuditService.class),
+            encoder, limiter, audit,
             mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
-            mail);
+            mail, new FailedAttemptRecorder(users, limiter, audit));
     }
 
     @Test
@@ -94,12 +98,71 @@ class AuthServiceTest {
             sessions, mock(PasswordResetTokenRepository.class), encoder,
             new LoginRateLimiter(), mock(AuditService.class),
             mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
-            mock(MailService.class));
+            mock(MailService.class),
+            new FailedAttemptRecorder(users, new LoginRateLimiter(), mock(AuditService.class)));
         AuthService.LoginResult result = s.login("operator", "secret", request());
         assertNotNull(result.rawSessionToken());
         assertNotNull(result.rawCsrfToken());
         assertNotNull(result.response());
         assertEquals("operator", result.response().me().username());
+    }
+
+    /**
+     * Bug 1: the console loses its login-time CSRF token on the
+     * redirect to /console.html (full page load wipes the in-memory
+     * variable), so it must be able to rotate one for its session.
+     * Rotation issues a fresh token, stores only its hash, and leaves
+     * the session itself untouched.
+     */
+    @Test
+    void rotateCsrfTokenIssuesFreshTokenAndStoresOnlyItsHash() {
+        AppUser u = user("secret");
+        UserSession session = new UserSession();
+        session.setId(UUID.randomUUID());
+        session.setUserId(u.getId());
+        session.setCsrfTokenHash("old-hash");
+        UserSessionRepository sessions = mock(UserSessionRepository.class);
+        when(sessions.findById(session.getId())).thenReturn(Optional.of(session));
+        when(sessions.save(any())).thenAnswer(i -> i.getArgument(0));
+        AppUserRepository users = mock(AppUserRepository.class);
+        AuthService s = new AuthService(users,
+            mock(TenantMembershipRepository.class),
+            mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
+            sessions, mock(PasswordResetTokenRepository.class), encoder,
+            new LoginRateLimiter(), mock(AuditService.class),
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
+            mock(MailService.class),
+            new FailedAttemptRecorder(users, new LoginRateLimiter(), mock(AuditService.class)));
+
+        String token = s.rotateCsrfToken(session.getId());
+
+        assertNotNull(token);
+        assertFalse(token.isBlank());
+        assertNotEquals("old-hash", session.getCsrfTokenHash(),
+            "the stored value must be the hash of the new token, not the token itself");
+        assertNotEquals(token, session.getCsrfTokenHash(),
+            "the raw token must never be stored");
+        verify(sessions).save(session);
+    }
+
+    @Test
+    void rotateCsrfTokenForUnknownSessionIsUnauthorized() {
+        UserSessionRepository sessions = mock(UserSessionRepository.class);
+        when(sessions.findById(any())).thenReturn(Optional.empty());
+        AppUserRepository users = mock(AppUserRepository.class);
+        AuthService s = new AuthService(users,
+            mock(TenantMembershipRepository.class),
+            mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
+            sessions, mock(PasswordResetTokenRepository.class), encoder,
+            new LoginRateLimiter(), mock(AuditService.class),
+            mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
+            mock(MailService.class),
+            new FailedAttemptRecorder(users, new LoginRateLimiter(), mock(AuditService.class)));
+
+        ApiException ex = assertThrows(ApiException.class,
+            () -> s.rotateCsrfToken(UUID.randomUUID()));
+        assertEquals(org.springframework.http.HttpStatus.UNAUTHORIZED, ex.getStatus());
+        assertEquals("Session expired", ex.getMessage());
     }
 
     @Test
@@ -108,6 +171,8 @@ class AuthServiceTest {
         AppUserRepository users = mock(AppUserRepository.class);
         when(users.findByUsernameOrEmail("operator", "operator"))
             .thenReturn(Optional.of(u));
+        // The recorder re-fetches the user inside its own transaction.
+        when(users.findById(u.getId())).thenReturn(Optional.of(u));
         AuthService s = service(users, null);
         ApiException ex = assertThrows(ApiException.class,
             () -> s.login("operator", "wrong", request()));
@@ -144,7 +209,7 @@ class AuthServiceTest {
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             mock(UserSessionRepository.class), mock(PasswordResetTokenRepository.class),
             encoder, new LoginRateLimiter(), audit, mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
-            mock(MailService.class));
+            mock(MailService.class), new FailedAttemptRecorder(users, new LoginRateLimiter(), audit));
         assertThrows(ApiException.class, () -> s.login("operator", "wrong", request()));
         org.mockito.ArgumentCaptor<String> entityId =
             org.mockito.ArgumentCaptor.forClass(String.class);
@@ -206,13 +271,15 @@ class AuthServiceTest {
         com.ledgerflow.domain.UserSession s1 = new com.ledgerflow.domain.UserSession();
         s1.setUserId(UUID.randomUUID());
         when(sessions.findByUserIdAndRevokedFalse(any())).thenReturn(List.of(s1));
-        AuthService s = new AuthService(mock(AppUserRepository.class),
+        AppUserRepository users = mock(AppUserRepository.class);
+        AuthService s = new AuthService(users,
             mock(TenantMembershipRepository.class),
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             sessions, mock(PasswordResetTokenRepository.class), encoder,
             new LoginRateLimiter(), mock(AuditService.class),
             mock(PlatformUserRoleRepository.class), mock(MfaChallengeRepository.class),
-            mock(MailService.class));
+            mock(MailService.class),
+            new FailedAttemptRecorder(users, new LoginRateLimiter(), mock(AuditService.class)));
         s.revokeAllSessions(s1.getUserId());
         assertTrue(s1.isRevoked(), "revokeAllSessions must mark the session revoked");
         verify(sessions).save(s1);
@@ -225,11 +292,13 @@ class AuthServiceTest {
                                      MfaChallengeRepository challenges) {
         TenantMembershipRepository memberships = mock(TenantMembershipRepository.class);
         when(memberships.findByUserId(any())).thenReturn(List.of());
+        LoginRateLimiter limiter = new LoginRateLimiter();
+        AuditService audit = mock(AuditService.class);
         return new AuthService(users, memberships,
             mock(MerchantUserAccessRepository.class), mock(TenantRepository.class),
             sessions, mock(PasswordResetTokenRepository.class), encoder,
-            new LoginRateLimiter(), mock(AuditService.class), platformRoles, challenges,
-            mock(MailService.class));
+            limiter, audit, platformRoles, challenges,
+            mock(MailService.class), new FailedAttemptRecorder(users, limiter, audit));
     }
 
     @Test

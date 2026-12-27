@@ -145,17 +145,42 @@ class OutboxServiceTest {
         verify(repository, never()).save(any());
     }
 
+    /**
+     * Review finding (Minor 5): a failed delivery returns to PENDING
+     * with a retry delay, not immediately claimable — a deterministically
+     * failing delivery used to burn all 5 attempts in ~2.5 minutes.
+     * The delay is exponential from the 30 s poll interval: 30 s after
+     * the 1st attempt, 60 s after the 2nd, 120 s, 240 s. The claim
+     * predicate already excludes PENDING rows whose claimed_until is
+     * in the future, so no SQL change is needed. Red-green: on the old
+     * code claimed_until is cleared (null), so the assertion fails.
+     */
     @Test
-    void failReturnsToPendingAndReleasesLease() {
+    void failReturnsToPendingWithRetryBackoff() {
         OutboxEvent claimed = event("CLAIMED", WORKER, NOW.plusSeconds(300), 2);
         when(repository.findById(EVENT_ID)).thenReturn(Optional.of(claimed));
         when(repository.save(any())).thenAnswer(i -> i.getArgument(0));
 
-        assertTrue(service.fail(EVENT_ID, WORKER));
+        assertTrue(service.fail(EVENT_ID, WORKER, NOW));
         assertEquals("PENDING", claimed.getStatus());
         assertNull(claimed.getClaimedBy());
-        assertNull(claimed.getClaimedUntil());
+        assertEquals(NOW.plusSeconds(60), claimed.getClaimedUntil(),
+            "after the 2nd attempt the retry delay is 30s x 2 = 60s");
         assertEquals(2, claimed.getAttemptCount());
+    }
+
+    @Test
+    void failBackoffGrowsExponentially() {
+        for (int attempts = 1; attempts <= 4; attempts++) {
+            OutboxEvent claimed = event("CLAIMED", WORKER, NOW.plusSeconds(300), attempts);
+            when(repository.findById(EVENT_ID)).thenReturn(Optional.of(claimed));
+            when(repository.save(any())).thenAnswer(i -> i.getArgument(0));
+            assertTrue(service.fail(EVENT_ID, WORKER, NOW));
+            assertEquals("PENDING", claimed.getStatus());
+            long expectedSeconds = 30L << (attempts - 1);
+            assertEquals(NOW.plusSeconds(expectedSeconds), claimed.getClaimedUntil(),
+                "delay after attempt " + attempts + " must be 30s x 2^" + (attempts - 1));
+        }
     }
 
     @Test

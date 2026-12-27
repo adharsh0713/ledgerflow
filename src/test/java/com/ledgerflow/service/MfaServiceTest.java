@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -44,6 +45,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -61,6 +63,11 @@ class MfaServiceTest {
         Base64.getEncoder().encodeToString(new byte[]{
             1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1});
+    /** A different valid key: ciphertext under it cannot be decrypted with TEST_KEY. */
+    private static final String OTHER_KEY =
+        Base64.getEncoder().encodeToString(new byte[]{
+            2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+            2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2});
 
     private final PasswordEncoder encoder = new BCryptPasswordEncoder(4);
     private final TotpService totp = new TotpService(Clock.fixed(FIXED, ZoneOffset.UTC));
@@ -141,8 +148,15 @@ class MfaServiceTest {
                 new LoginResponse(me, "csrf-test", null), "raw-session", "raw-csrf", false);
         });
 
+        // Real recorder (not a mock): the failure-accounting path is
+        // the behaviour under test here — a mock would silently pass
+        // while the DB lock never engages. The fake userRepo backs it
+        // exactly like the old in-method recording did.
+        FailedAttemptRecorder failureRecorder = new FailedAttemptRecorder(
+            userRepo, rateLimiter, mock(AuditService.class));
         service = new MfaService(userRepo, challengeRepo, codeRepo, encoder,
-            rateLimiter, mock(AuditService.class), totp, encryption, authService);
+            rateLimiter, mock(AuditService.class), totp, encryption, authService,
+            failureRecorder);
     }
 
     // ------------------------------------------------------------ harness
@@ -281,6 +295,62 @@ class MfaServiceTest {
             .recoveryCodes().size());
     }
 
+    /**
+     * Review finding (Important 1): re-verifying an already-enabled
+     * account must 409 like the enrol-start path, not silently delete
+     * all 10 recovery codes and issue fresh ones. Red-green: on the
+     * old code verify succeeds and rotates the codes, so the hash-set
+     * assertion fails.
+     */
+    @Test
+    void verifyWhenAlreadyEnabledIsConflictAndKeepsRecoveryCodes() {
+        AppUser u = user("operator", "secret");
+        enrolUser(u);
+        Set<String> hashesBefore = codes.stream()
+            .filter(c -> c.getUserId().equals(u.getId()))
+            .map(MfaRecoveryCode::getCodeHash).collect(Collectors.toSet());
+        assertEquals(10, hashesBefore.size());
+        String secret = encryption.decrypt(u.getTotpSecretEncrypted());
+        ApiException ex = assertThrows(ApiException.class,
+            () -> service.verifyEnrolment(u.getId(), currentCode(secret), request()));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+        assertEquals("MFA is already enabled; disable it first to re-enrol", ex.getMessage());
+        assertTrue(u.isMfaEnabled());
+        assertEquals(10, service.status(u.getId()).recoveryCodesRemaining());
+        Set<String> hashesAfter = codes.stream()
+            .filter(c -> c.getUserId().equals(u.getId()))
+            .map(MfaRecoveryCode::getCodeHash).collect(Collectors.toSet());
+        assertEquals(hashesBefore, hashesAfter,
+            "re-verifying must not rotate the recovery codes");
+    }
+
+    /**
+     * Same guard on the forced-enrolment (challenge) path: an
+     * already-enabled admin re-verifying must 409 and issue no second
+     * session. The unused challenge stays usable (the guard throws
+     * before it is marked used).
+     */
+    @Test
+    void verifyEnrolmentWithChallengeWhenAlreadyEnabledIsConflict() {
+        AppUser u = user("platform", "secret");
+        admins.add(u.getId());
+        String raw = challengeFor(u, MfaChallenge.PURPOSE_ENROLMENT,
+            Instant.now().plusSeconds(600));
+        MfaEnrollResponse started = service.enrollWithChallenge(raw);
+        MfaService.EnrolChallengeResult done = service.verifyEnrolmentWithChallenge(
+            raw, currentCode(started.secret()), request());
+        assertNotNull(done.login().rawSessionToken());
+        assertTrue(u.isMfaEnabled());
+        String raw2 = challengeFor(u, MfaChallenge.PURPOSE_ENROLMENT,
+            Instant.now().plusSeconds(600));
+        ApiException ex = assertThrows(ApiException.class,
+            () -> service.verifyEnrolmentWithChallenge(
+                raw2, currentCode(started.secret()), request()));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+        assertEquals(10, service.status(u.getId()).recoveryCodesRemaining());
+        verify(authService, times(1)).issueSession(any(), any());
+    }
+
     // ------------------------------------------------------- challenge login
     @Test
     void challengeWithCorrectCodeIssuesSession() {
@@ -365,7 +435,7 @@ class MfaServiceTest {
         String secret = encryption.decrypt(u.getTotpSecretEncrypted());
         // The user disables MFA from another session while the LOGIN
         // challenge is still outstanding: the challenge must fail.
-        service.disable(u.getId(), "secret", currentCode(secret), UUID.randomUUID());
+        service.disable(u.getId(), "secret", currentCode(secret), UUID.randomUUID(), request());
         ApiException ex = assertThrows(ApiException.class,
             () -> service.completeChallenge(raw, currentCode(secret), request()));
         assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
@@ -451,6 +521,34 @@ class MfaServiceTest {
         verify(authService, never()).issueSession(any(), any());
     }
 
+    /**
+     * Review finding (Minor 7): a server-side decrypt failure (the
+     * ephemeral key lost on redeploy) must fail closed like a wrong
+     * code but must NOT consume the user's failure budget. Red-green:
+     * on the old code the catch sets ok=false and the shared failure
+     * path records it, so the failed-login-count assertion fails.
+     */
+    @Test
+    void challengeDecryptFailureDoesNotConsumeFailureBudget() {
+        AppUser u = user("operator", "secret");
+        enrolUser(u);
+        String secret = encryption.decrypt(u.getTotpSecretEncrypted());
+        // Re-encrypt the secret under a different key: simulates the
+        // ephemeral key lost on redeploy.
+        u.setTotpSecretEncrypted(new TotpSecretEncryption(OTHER_KEY).encrypt(secret));
+        String raw = loginChallenge(u);
+        ApiException ex = assertThrows(ApiException.class,
+            () -> service.completeChallenge(raw, currentCode(secret), request()));
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
+        assertEquals("Invalid email or password", ex.getMessage(),
+            "a decrypt failure fails closed exactly like a wrong code");
+        assertEquals(0, u.getFailedLoginCount(),
+            "an infrastructure failure is not a guess and must not count toward lockout");
+        assertEquals(0, rateLimiter.failureCount("mfa:" + u.getId() + "|127.0.0.1"));
+        assertFalse(u.isLocked());
+        verify(authService, never()).issueSession(any(), any());
+    }
+
     // ---------------------------------------------------------------- disable
     @Test
     void disableRequiresPasswordAndCode() {
@@ -461,22 +559,91 @@ class MfaServiceTest {
         UUID sessionId = UUID.randomUUID();
 
         ApiException wrongPass = assertThrows(ApiException.class,
-            () -> service.disable(u.getId(), "wrong", code, sessionId));
+            () -> service.disable(u.getId(), "wrong", code, sessionId, request()));
         assertEquals(HttpStatus.UNAUTHORIZED, wrongPass.getStatus());
         assertEquals("Invalid password", wrongPass.getMessage());
         assertTrue(u.isMfaEnabled());
 
         ApiException wrongCode = assertThrows(ApiException.class,
-            () -> service.disable(u.getId(), "secret", "000000", sessionId));
+            () -> service.disable(u.getId(), "secret", "000000", sessionId, request()));
         assertEquals(HttpStatus.UNAUTHORIZED, wrongCode.getStatus());
         assertEquals("Invalid verification code", wrongCode.getMessage());
         assertTrue(u.isMfaEnabled());
 
-        service.disable(u.getId(), "secret", code, sessionId);
+        service.disable(u.getId(), "secret", code, sessionId, request());
         assertFalse(u.isMfaEnabled());
         assertNull(u.getTotpSecretEncrypted());
         assertEquals(0, service.status(u.getId()).recoveryCodesRemaining());
         verify(authService).revokeAllSessionsExcept(u.getId(), sessionId);
+    }
+
+    /**
+     * Review finding (Important 2): disable is a TOTP-code path and
+     * must be rate-limited like the other three. Red-green: on the
+     * old code there is no limiter, so the correct code on the 6th
+     * attempt succeeds and disables MFA — this test fails.
+     */
+    @Test
+    void disableRepeatedWrongCodesLockOut() {
+        AppUser u = user("operator", "secret");
+        MfaEnrollResponse started = service.enroll(u.getId());
+        String code = currentCode(started.secret());
+        service.verifyEnrolment(u.getId(), code, request());
+        UUID sessionId = UUID.randomUUID();
+
+        for (int i = 0; i < LoginRateLimiter.MAX_ATTEMPTS; i++) {
+            ApiException ex = assertThrows(ApiException.class,
+                () -> service.disable(u.getId(), "secret", "000000", sessionId, request()));
+            assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
+            assertEquals("Invalid verification code", ex.getMessage());
+        }
+        // Even the correct code is now refused: the key is locked out.
+        ApiException locked = assertThrows(ApiException.class,
+            () -> service.disable(u.getId(), "secret", code, sessionId, request()));
+        assertEquals(HttpStatus.UNAUTHORIZED, locked.getStatus());
+        assertTrue(rateLimiter.isLockedOut("mfa:" + u.getId() + "|127.0.0.1"));
+        assertTrue(u.isLocked(), "the DB account lock mirrors the login path");
+        assertTrue(u.isMfaEnabled(), "a locked-out disable must not disable MFA");
+    }
+
+    /**
+     * Finding: the DB lock is the durable
+     * enforcement — the in-memory limiter is keyed by (user, IP) and
+     * the IP varies behind proxies, so a fresh key defeats it on its
+     * own. A DB-locked user must be refused even with the correct
+     * code and a clean limiter key. Red-green: without the
+     * isLocked() check the disable succeeds (no exception thrown).
+     */
+    @Test
+    void disableWhenDbLockedIsUnauthorizedEvenWithCorrectCode() {
+        AppUser u = user("operator", "secret");
+        enrolUser(u);
+        String secret = encryption.decrypt(u.getTotpSecretEncrypted());
+        u.setLockedUntil(Instant.now().plusSeconds(900));
+
+        ApiException ex = assertThrows(ApiException.class,
+            () -> service.disable(u.getId(), "secret",
+                currentCode(secret), UUID.randomUUID(), request()));
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
+        assertEquals("Invalid verification code", ex.getMessage());
+        assertTrue(u.isMfaEnabled(), "a locked-out disable must not disable MFA");
+        assertFalse(rateLimiter.isLockedOut("mfa:" + u.getId() + "|127.0.0.1"),
+            "the refusal here comes from the DB lock, not the limiter");
+    }
+
+    @Test
+    void challengeWhenDbLockedIsUnauthorizedEvenWithCorrectCode() {
+        AppUser u = user("operator", "secret");
+        enrolUser(u);
+        String raw = loginChallenge(u);
+        String secret = encryption.decrypt(u.getTotpSecretEncrypted());
+        u.setLockedUntil(Instant.now().plusSeconds(900));
+
+        ApiException ex = assertThrows(ApiException.class,
+            () -> service.completeChallenge(raw, currentCode(secret), request()));
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
+        assertEquals("Invalid email or password", ex.getMessage());
+        verify(authService, never()).issueSession(any(), any());
     }
 
     @Test
@@ -486,7 +653,7 @@ class MfaServiceTest {
         enrolUser(u);
         String secret = encryption.decrypt(u.getTotpSecretEncrypted());
         ApiException ex = assertThrows(ApiException.class,
-            () -> service.disable(u.getId(), "secret", currentCode(secret), UUID.randomUUID()));
+            () -> service.disable(u.getId(), "secret", currentCode(secret), UUID.randomUUID(), request()));
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
         assertTrue(u.isMfaEnabled(), "an admin must keep MFA enabled");
     }
@@ -495,7 +662,7 @@ class MfaServiceTest {
     void disableWhenNotEnabledIsConflict() {
         AppUser u = user("operator", "secret");
         ApiException ex = assertThrows(ApiException.class,
-            () -> service.disable(u.getId(), "secret", "123456", UUID.randomUUID()));
+            () -> service.disable(u.getId(), "secret", "123456", UUID.randomUUID(), request()));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
     }
 

@@ -183,6 +183,82 @@ class JsonRequestBodySizeFilterTest {
         assertTrue(res.getContentAsString().contains("\"code\":\"REQUEST_BODY_TOO_LARGE\""));
     }
 
+    /**
+     * Review finding (Minor 6): an invalid JSON charset used to escape
+     * as a 500 from CachedBodyRequest.getReader (Charset.forName
+     * throws). The filter must fail malformed input cleanly with a
+     * 400. Red-green: on the old code the request passes through
+     * untouched (status 200), so the status assertion fails.
+     */
+    @Test
+    void invalidCharsetIs400() throws Exception {
+        MockHttpServletRequest req = new MockHttpServletRequest(
+            "POST", "/api/v1/merchants");
+        req.setContentType("application/json; charset=bogus");
+        req.setContent(bytes(10));
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, res, chain);
+
+        assertEquals(400, res.getStatus());
+        String body = res.getContentAsString();
+        assertTrue(body.contains("\"status\":400"), body);
+        assertTrue(body.contains("Invalid character set"), body);
+        assertCorrelationId(res, body);
+        assertTrue(chain.getRequest() == null, "malformed input must not reach the chain");
+    }
+
+    @Test
+    void validCharsetPassesAndReaderWorks() throws Exception {
+        MockHttpServletRequest req = new MockHttpServletRequest(
+            "POST", "/api/v1/merchants");
+        req.setContentType("application/json; charset=UTF-8");
+        req.setContent("{\"a\":1}".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, res, chain);
+
+        assertEquals(200, res.getStatus());
+        assertNotNull(chain.getRequest(), "a valid charset must reach the chain");
+        java.io.BufferedReader reader = chain.getRequest().getReader();
+        StringBuilder read = new StringBuilder();
+        int ch;
+        while ((ch = reader.read()) != -1) read.append((char) ch);
+        assertEquals("{\"a\":1}", read.toString());
+    }
+
+    /**
+     * Finding: in Tomcat, getCharacterEncoding()
+     * returns null for a bogus charset, so a check that reads it
+     * never fires — the bogus charset still 500s live. The filter
+     * must parse the charset from the raw Content-Type header
+     * instead. Red-green: on the old code this passes through with
+     * 200, because the null encoding skips the check.
+     */
+    @Test
+    void invalidCharsetIs400WhenContainerReportsNoEncoding() throws Exception {
+        MockHttpServletRequest req = new MockHttpServletRequest(
+            "POST", "/api/v1/merchants") {
+            @Override
+            public String getCharacterEncoding() {
+                return null; // what Tomcat reports for a bogus charset
+            }
+        };
+        req.setContentType("application/json; charset=bogus");
+        req.setContent(bytes(10));
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, res, chain);
+
+        assertEquals(400, res.getStatus());
+        String body = res.getContentAsString();
+        assertTrue(body.contains("Invalid character set"), body);
+        assertTrue(chain.getRequest() == null, "malformed input must not reach the chain");
+    }
+
     private void assertCorrelationId(MockHttpServletResponse res, String body) {
         String header = res.getHeader("X-Correlation-Id");
         assertNotNull(header, "X-Correlation-Id header must be present");

@@ -39,6 +39,23 @@ public class OutboxService {
     /** Failed deliveries after this many claims: FAILED, never deleted. */
     public static final int MAX_ATTEMPTS = 5;
 
+    /**
+     * Base retry delay after a failed delivery (review finding,
+     * Minor 5). The delay doubles per attempt — 30 s after the 1st,
+     * 60 s after the 2nd, 120 s, 240 s — so a deterministically failing
+     * delivery no longer burns all 5 attempts in ~2.5 minutes. The
+     * delay is stored in {@code claimed_until} on the PENDING row: the
+     * claim predicate already excludes rows whose {@code claimed_until}
+     * is in the future, so no SQL change is needed and a crashed worker
+     * cannot strand the row (the time passes on its own).
+     */
+    public static final Duration RETRY_BACKOFF_BASE = Duration.ofSeconds(30);
+
+    /** Retry delay after attempt {@code attemptCount} (1-based). */
+    public static Duration retryDelayForAttempt(int attemptCount) {
+        return RETRY_BACKOFF_BASE.multipliedBy(1L << Math.max(0, attemptCount - 1));
+    }
+
     private final OutboxEventRepository repository;
     private final ObjectMapper objectMapper;
 
@@ -108,18 +125,25 @@ public class OutboxService {
         return true;
     }
 
+    @Transactional
+    public boolean fail(UUID eventId, String workerId) {
+        return fail(eventId, workerId, Instant.now());
+    }
+
     /**
      * Release a claimed event after a deliverable failure, but only if
      * {@code workerId} still holds the claim (same guard as
      * {@link #complete}). Below {@link #MAX_ATTEMPTS} the event goes back
-     * to PENDING with its lease released, so the next poll retries it.
+     * to PENDING with a retry delay ({@link #retryDelayForAttempt},
+     * stored in {@code claimed_until} so the claim predicate skips it
+     * until the delay passes), instead of being immediately claimable.
      * At the limit it goes to FAILED and is never deleted: it is the
      * audit trail of what was owed, and the ERROR log line is the
      * operator's signal to look at it. Returns false when the claim had
      * already moved on.
      */
     @Transactional
-    public boolean fail(UUID eventId, String workerId) {
+    public boolean fail(UUID eventId, String workerId, Instant now) {
         Optional<OutboxEvent> found = repository.findById(eventId);
         if (found.isEmpty()) return false;
         OutboxEvent event = found.get();
@@ -141,11 +165,12 @@ public class OutboxService {
         }
         event.setStatus("PENDING");
         event.setClaimedBy(null);
-        event.setClaimedUntil(null);
+        event.setClaimedUntil(now.plus(retryDelayForAttempt(event.getAttemptCount())));
         repository.save(event);
         log.warn("OUTBOX_DELIVERY_FAILED event_id={} event_type={} tenant_id={} attempt={} "
-                + "delivery failed; event returned to PENDING for retry",
-            event.getId(), event.getEventType(), event.getTenantId(), event.getAttemptCount());
+                + "retry_after_seconds={} delivery failed; event returned to PENDING for retry",
+            event.getId(), event.getEventType(), event.getTenantId(), event.getAttemptCount(),
+            retryDelayForAttempt(event.getAttemptCount()).toSeconds());
         return true;
     }
 }

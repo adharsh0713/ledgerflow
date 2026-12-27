@@ -64,7 +64,7 @@ public class SettlementController {
 
     @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
     @GetMapping("/{id}")
-    public SettlementResponse get(@PathVariable UUID id) {
+    public SettlementResponse get(@PathVariable String id) {
         return settlementService.getSettlement(id);
     }
 

@@ -15,6 +15,11 @@ import java.util.UUID;
 public interface SettlementBatchRepository extends JpaRepository<SettlementBatch, UUID> {
     Optional<SettlementBatch> findByTenantIdAndId(UUID tenantId, UUID id);
 
+    /** Batch reference lookup: the console accepts the human-readable
+     *  batch reference (STL-...) as well as the UUID (Bug 2). The
+     *  reference is unique per tenant. */
+    Optional<SettlementBatch> findByTenantIdAndBatchRef(UUID tenantId, String batchRef);
+
     /** All batches of one merchant, e.g. so the merchant ledger can include settlement/payout entries. */
     List<SettlementBatch> findByTenantIdAndMerchantId(UUID tenantId, UUID merchantId);
 

@@ -233,13 +233,32 @@ public class SettlementService {
     }
 
     @Transactional(readOnly = true)
-    public SettlementResponse getSettlement(UUID id) {
+    public SettlementResponse getSettlement(String idOrRef) {
         UUID tenantId = resolver.resolveTenantId();
         authz.requirePermission(tenantId, Permissions.SETTLEMENTS_READ);
-        SettlementBatch batch = batchRepository.findByTenantIdAndId(tenantId, id)
-            .orElseThrow(() -> ApiException.notFound("Settlement batch " + id));
+        SettlementBatch batch = resolveBatch(tenantId, idOrRef);
         scope.requireMerchantAccess(tenantId, batch.getMerchant().getId());
         return toResponse(batch);
+    }
+
+    /**
+     * Bug 2: the console lookup accepts the human-readable batch
+     * reference as well as the UUID — the UI never shows a full UUID,
+     * so a UUID-only lookup was unusable. A UUID-shaped value is
+     * looked up by id; anything else is looked up by batch reference
+     * (unique per tenant). Unknown either way is a 404, never a 500:
+     * the old {@code @PathVariable UUID} conversion failure fell into
+     * the catch-all handler.
+     */
+    private SettlementBatch resolveBatch(UUID tenantId, String idOrRef) {
+        try {
+            UUID id = UUID.fromString(idOrRef);
+            return batchRepository.findByTenantIdAndId(tenantId, id)
+                .orElseThrow(() -> ApiException.notFound("Settlement batch " + idOrRef));
+        } catch (IllegalArgumentException notAUuid) {
+            return batchRepository.findByTenantIdAndBatchRef(tenantId, idOrRef)
+                .orElseThrow(() -> ApiException.notFound("Settlement batch " + idOrRef));
+        }
     }
 
     /** Phase 3: the items list is capped at 100 rows in the response;

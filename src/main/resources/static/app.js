@@ -17,6 +17,7 @@
 
   var me = null;            // MeResponse from GET /me
   var csrfToken = null;     // from POST /auth/login; never persisted
+  var csrfPromise = null;   // in-flight GET /auth/csrf, shared by concurrent writes
   var mfaChallengeToken = null; // from POST /auth/login when MFA is required; never persisted
   var apiMerchants = null;  // merchant list from GET /merchants
   var currentSection = '';
@@ -122,8 +123,45 @@
     if (note) note.hidden = true;
   }
 
+  /**
+   * Fetch a fresh CSRF token for the current session (GET /auth/csrf
+   * rotates it server-side and returns the raw token). Called lazily
+   * before a write when this page has no token — which is every
+   * console load after the login redirect wiped the in-memory
+   * variable (Bug 1: without this, every console write 403s). A
+   * failed refresh is non-fatal and resolves null: the MFA challenge
+   * paths run without a session (the challenge token is the
+   * credential) and must keep working token-less; a genuinely dead
+   * session still 401s on the real request and redirects as before.
+   * Concurrent writes share one in-flight refresh.
+   */
+  function ensureCsrfToken() {
+    if (csrfToken) return Promise.resolve(csrfToken);
+    if (!csrfPromise) csrfPromise = fetch(API + '/auth/csrf', {credentials: 'same-origin'})
+      .then(function (res) {
+        if (!res.ok) return null;
+        return res.json().then(function (data) {
+          csrfToken = (data && data.csrfToken) || null;
+          return csrfToken;
+        });
+      })
+      .catch(function () { return null; })
+      .then(function (token) { csrfPromise = null; return token; });
+    return csrfPromise;
+  }
+
   function api(path, options) {
     options = options || {};
+    var method = options.method || 'GET';
+    // Writes need a CSRF token. The login flow sets it in memory, but
+    // the redirect to /console.html is a full page load that wipes it,
+    // so fetch a fresh one first (see ensureCsrfToken).
+    var ready = method === 'GET' ? Promise.resolve()
+      : ensureCsrfToken().then(function () {});
+    return ready.then(function () { return apiOnce(path, options, 0); });
+  }
+
+  function apiOnce(path, options, attempt) {
     var headers = {};
     var body;
     if (options.json !== undefined) {
@@ -150,6 +188,14 @@
         if (data && typeof data === 'object') data._status = res.status;
         if (!res.ok) {
           var message = (data && data.message) || ('Request failed with status ' + res.status);
+          // The token can go stale if another tab rotated it: fetch a
+          // fresh one and retry the write once.
+          if (res.status === 403 && attempt === 0 && /csrf/i.test(message)) {
+            csrfToken = null;
+            return ensureCsrfToken().then(function () {
+              return apiOnce(path, options, 1);
+            });
+          }
           var error = new Error(message);
           error.status = res.status;
           throw error;
@@ -1036,6 +1082,7 @@
     }).join('');
     box.innerHTML = '<div class="card space-bottom"><h3 class="title-2">Settlement ' + esc(s.batchRef) + ' ' + statusChip(s.status) + '</h3>' +
       '<dl class="kv"><dt>Merchant</dt><dd>' + esc(merchantName(s.merchantId)) + '</dd>' +
+      '<dt>Batch ID</dt><dd class="mono">' + esc(s.id) + '</dd>' +
       '<dt>Period</dt><dd>' + esc(s.periodStart) + ' to ' + esc(s.periodEnd) + '</dd>' +
       '<dt>Gross</dt><dd>' + rupees(s.grossAmountPaise) + '</dd>' +
       '<dt>Fees</dt><dd>' + rupees(s.feeAmountPaise) + '</dd>' +

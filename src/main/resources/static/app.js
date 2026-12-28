@@ -39,13 +39,13 @@
 
   function roleLabel() {
     if (me && me.platformRoles && me.platformRoles.length) {
-      return me.platformRoles.join(', ');
+      return me.platformRoles.map(labelFor).join(', ');
     }
     var labels = {
-      TENANT_OWNER: 'Tenant Owner', TENANT_ADMIN: 'Tenant Admin',
-      OPERATIONS_MANAGER: 'Operations Manager', OPERATIONS_OPERATOR: 'Operations Operator',
-      RECONCILIATION_OPERATOR: 'Reconciliation Operator',
-      AUDITOR: 'Auditor', MERCHANT_VIEWER: 'Merchant Portal'
+      TENANT_OWNER: 'Tenant owner', TENANT_ADMIN: 'Tenant admin',
+      OPERATIONS_MANAGER: 'Operations manager', OPERATIONS_OPERATOR: 'Operations operator',
+      RECONCILIATION_OPERATOR: 'Reconciliation operator',
+      AUDITOR: 'Auditor', MERCHANT_VIEWER: 'Merchant portal'
     };
     return labels[currentRole()] || currentRole() || 'Signed in';
   }
@@ -94,26 +94,244 @@
     return String(id).slice(0, 8);
   }
 
+  /* Human labels for server enums. Raw values stay in requests and
+     option values; only what the reader sees changes. */
+  var LABELS = {
+    CREATED: 'Created', AUTHORIZED: 'Authorized', CAPTURED: 'Captured',
+    PARTIALLY_REFUNDED: 'Partially refunded', REFUNDED: 'Refunded', VOIDED: 'Voided',
+    FAILED: 'Failed', COMPLETED: 'Completed', OPEN: 'Open', RESOLVED: 'Resolved',
+    PENDING: 'Pending', SUCCEEDED: 'Succeeded', APPROVED: 'Approved', REJECTED: 'Rejected',
+    ACTIVE: 'Active', SUSPENDED: 'Suspended', DISABLED: 'Disabled', REVOKED: 'Revoked',
+    TENANT_OWNER: 'Tenant owner', TENANT_ADMIN: 'Tenant admin',
+    OPERATIONS_MANAGER: 'Operations manager', OPERATIONS_OPERATOR: 'Operations operator',
+    RECONCILIATION_OPERATOR: 'Reconciliation operator', AUDITOR: 'Auditor',
+    MERCHANT_VIEWER: 'Merchant portal', PLATFORM_ADMIN: 'Platform admin',
+    PLATFORM_SUPPORT: 'Platform support', CREDIT: 'Credit, increases payable',
+    DEBIT: 'Debit, decreases payable', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low',
+    CRITICAL: 'Critical', SUCCESS: 'Success', DENIED: 'Denied', ALLOWED: 'Allowed'
+  };
+  function labelFor(value) {
+    if (value == null || value === '') return '';
+    var raw = String(value);
+    if (LABELS[raw]) return LABELS[raw];
+    return raw.toLowerCase().replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); });
+  }
+  function fmtDate(value) {
+    if (!value) return '—';
+    var d = new Date(String(value).length === 10 ? value + 'T00:00:00' : value);
+    if (isNaN(d.getTime())) return String(value);
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  function fmtDateTime(value) {
+    if (!value) return '—';
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return String(value);
+    return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+  /* Same rule as the server Money.feeFor: 2% rounded half up to the paise. */
+  function feeForPaise(amountPaise) {
+    return Math.floor((Number(amountPaise || 0) * 2 + 50) / 100);
+  }
+  /* Full reference with a copy button. Short forms cannot be pasted back
+     into lookup, so the full value is always present in title and copy. */
+  function refHtml(value, display) {
+    if (!value) return '—';
+    var text = display || value;
+    return '<span class="ref" title="' + esc(value) + '">' + esc(text) + '</span>' +
+      '<button type="button" class="copy-btn" data-copy="' + esc(value) + '" aria-label="Copy ' + esc(value) + '">Copy</button>';
+  }
+  function bindCopyButtons() {
+    document.addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('[data-copy]') : null;
+      if (!btn) return;
+      var value = btn.dataset.copy;
+      function done() {
+        var old = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(function () { btn.textContent = old; }, 1600);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(done).catch(function () { fallbackCopy(value); done(); });
+      } else { fallbackCopy(value); done(); }
+    });
+    document.addEventListener('input', function (e) {
+      if (e.target && e.target.id) clearFieldError(e.target);
+    });
+  }
+  function fallbackCopy(value) {
+    var ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'absolute';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (err) { /* clipboard unavailable */ }
+    document.body.removeChild(ta);
+  }
+  function fieldError(input, message) {
+    if (!input) return false;
+    clearFieldError(input);
+    input.setAttribute('aria-invalid', 'true');
+    var err = document.createElement('p');
+    err.className = 'field-error';
+    err.id = (input.id || 'field') + '-error';
+    err.textContent = message;
+    input.setAttribute('aria-describedby', err.id);
+    var wrap = input.closest ? input.closest('.field') : null;
+    (wrap || input.parentNode).appendChild(err);
+    input.focus();
+    return false;
+  }
+  function clearFieldError(input) {
+    if (!input || !input.id) return;
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+    var err = document.getElementById(input.id + '-error');
+    if (err) err.remove();
+  }
+  /* Cold start: after 1.5s show the waking panel with elapsed seconds.
+     Returns a stop function. The request itself is never retried here. */
+  function startWaking(panelId, secondsId) {
+    var started = Date.now();
+    var panel = document.getElementById(panelId);
+    var seconds = document.getElementById(secondsId);
+    var showTimer = setTimeout(function () { if (panel) panel.hidden = false; }, 1500);
+    var tick = setInterval(function () {
+      if (seconds) seconds.textContent = String(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return function stop() {
+      clearTimeout(showTimer);
+      clearInterval(tick);
+      if (panel) panel.hidden = true;
+    };
+  }
+
+  /* Confirm with consequence panel. Replaces native dialogs for money
+     and admin actions: shows what will happen, an optional required
+     input, and a live preview. Resolves { value } or null on cancel. */
+  var confirmResolver = null;
+  var confirmLastFocus = null;
+  var confirmOpts = null;
+  function openConfirm(opts) {
+    var overlay = document.getElementById('confirm-overlay');
+    if (!overlay) return Promise.resolve(null);
+    confirmOpts = opts;
+    confirmLastFocus = document.activeElement;
+    document.getElementById('confirm-title').textContent = opts.title || 'Confirm';
+    document.getElementById('confirm-body').textContent = opts.body || '';
+    var ok = document.getElementById('confirm-ok');
+    ok.textContent = opts.confirmLabel || 'Confirm';
+    ok.className = 'btn ' + (opts.danger ? 'btn-danger' : 'btn-primary');
+    var wrap = document.getElementById('confirm-field-wrap');
+    var input = document.getElementById('confirm-input');
+    if (opts.input) {
+      wrap.hidden = false;
+      document.getElementById('confirm-field-label').textContent = opts.input.label || 'Value';
+      input.type = opts.input.type || 'text';
+      input.value = opts.input.value != null ? opts.input.value : '';
+      if (opts.input.min != null) input.min = opts.input.min; else input.removeAttribute('min');
+      if (opts.input.max != null) input.max = opts.input.max; else input.removeAttribute('max');
+      if (opts.input.step != null) input.step = opts.input.step; else input.removeAttribute('step');
+      input.placeholder = opts.input.placeholder || '';
+    } else {
+      wrap.hidden = true;
+      input.value = '';
+    }
+    var err = document.getElementById('confirm-error');
+    err.hidden = true;
+    updateConfirmPreview();
+    overlay.hidden = false;
+    (opts.input ? input : ok).focus();
+    if (opts.input) input.select();
+    return new Promise(function (resolve) { confirmResolver = resolve; });
+  }
+  function updateConfirmPreview() {
+    var box = document.getElementById('confirm-preview');
+    if (!box || !confirmOpts) return;
+    var html = '';
+    if (confirmOpts.previewFor) {
+      html = confirmOpts.previewFor(document.getElementById('confirm-input').value) || '';
+    } else if (confirmOpts.previewHtml) {
+      html = confirmOpts.previewHtml;
+    }
+    box.innerHTML = html;
+    box.hidden = !html;
+  }
+  function closeConfirm(result) {
+    var overlay = document.getElementById('confirm-overlay');
+    if (overlay) overlay.hidden = true;
+    var resolve = confirmResolver;
+    confirmResolver = null;
+    confirmOpts = null;
+    if (confirmLastFocus && confirmLastFocus.focus) confirmLastFocus.focus();
+    confirmLastFocus = null;
+    if (resolve) resolve(result);
+  }
+  function bindConfirmPanel() {
+    var overlay = document.getElementById('confirm-overlay');
+    if (!overlay) return;
+    document.getElementById('confirm-cancel').addEventListener('click', function () { closeConfirm(null); });
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) closeConfirm(null); });
+    document.getElementById('confirm-input').addEventListener('input', updateConfirmPreview);
+    document.getElementById('confirm-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var input = document.getElementById('confirm-input');
+      var value = confirmOpts && confirmOpts.input ? input.value.trim() : null;
+      if (confirmOpts && confirmOpts.input && confirmOpts.input.required && !value) {
+        var err = document.getElementById('confirm-error');
+        err.textContent = confirmOpts.input.requiredMessage || 'This field is required.';
+        err.hidden = false;
+        input.focus();
+        return;
+      }
+      if (confirmOpts && confirmOpts.validate) {
+        var problem = confirmOpts.validate(value);
+        if (problem) {
+          var err2 = document.getElementById('confirm-error');
+          err2.textContent = problem;
+          err2.hidden = false;
+          input.focus();
+          return;
+        }
+      }
+      closeConfirm({ value: value });
+    });
+    overlay.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); closeConfirm(null); return; }
+      if (e.key !== 'Tab') return;
+      var focusable = Array.from(overlay.querySelectorAll('button, input')).filter(function (el) {
+        return !el.disabled && el.offsetParent !== null;
+      });
+      if (!focusable.length) return;
+      var first = focusable[0];
+      var last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+  }
+
   function globalErrorEl() { return document.getElementById('global-error'); }
   function globalNoteEl() { return document.getElementById('global-note'); }
 
-  function showError(message) {
+  function showError(message, anchor) {
     var el = globalErrorEl();
     if (!el) return;
     el.textContent = message;
     el.hidden = false;
     var note = globalNoteEl();
     if (note) note.hidden = true;
-    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    (anchor || el).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
-  function showNote(message) {
+  function showNote(message, anchor) {
     var note = globalNoteEl();
     if (!note) return;
     note.textContent = message;
     note.hidden = false;
     var err = globalErrorEl();
     if (err) err.hidden = true;
+    if (anchor) anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function clearMessages() {
@@ -220,7 +438,7 @@
       PENDING: 'chip-amber', SUCCEEDED: 'chip-green', APPROVED: 'chip-green', REJECTED: 'chip-red',
       ACTIVE: 'chip-green', SUSPENDED: 'chip-amber', DISABLED: 'chip-gray', REVOKED: 'chip-gray'
     };
-    return '<span class="chip ' + (map[status] || 'chip-gray') + '">' + esc(status) + '</span>';
+    return '<span class="chip ' + (map[status] || 'chip-gray') + '">' + esc(labelFor(status)) + '</span>';
   }
 
   function emptyState(title, hint) {
@@ -240,7 +458,7 @@
 
   function tableHtml(headers, rows) {
     return '<div class="table-wrap"><table><thead><tr>' +
-      headers.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') +
+      headers.map(function (h) { return '<th scope="col"' + (h === 'Amount' || h === 'Gross' || h === 'Fee' || h === 'Net' || h === 'Debit' || h === 'Credit' || h === 'Captured' || h === 'Refunded' || h === 'Net payable' || h === 'Threshold' ? ' class="num"' : '') + '>' + esc(h) + '</th>'; }).join('') +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
@@ -266,7 +484,7 @@
 
   function merchantName(id) {
     var found = merchantList().find(function (x) { return x.id === id; });
-    return found ? found.name : shortId(id);
+    return found ? found.name : 'Merchant ' + shortId(id);
   }
 
   /* For a merchant viewer, the merchant currently being viewed. The picker
@@ -316,7 +534,12 @@
 
   function tryLogin(user, pass) {
     var btn = document.getElementById('login-btn');
+    var errEl0 = document.getElementById('login-error');
+    if (errEl0) errEl0.hidden = true;
+    var retryRow0 = document.getElementById('login-retry-row');
+    if (retryRow0) retryRow0.hidden = true;
     setBusy(btn, true, 'Signing in…');
+    var stopWaking = startWaking('login-waking', 'login-waking-seconds');
     return fetch(API + '/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -358,13 +581,17 @@
     }).catch(function (err) {
       var errEl = document.getElementById('login-error');
       if (errEl) {
-        errEl.textContent = err.status === 401 ? 'Wrong username or password.' : err.message;
+        errEl.textContent = err.status === 401
+          ? 'Wrong username or password. Check both and try again.'
+          : (err.message || 'Sign in failed. The server may still be waking, so try again.');
         errEl.hidden = false;
       }
-    }).finally(function () { setBusy(btn, false); });
+      var retryRow = document.getElementById('login-retry-row');
+      if (retryRow && err.status !== 401) retryRow.hidden = false;
+    }).finally(function () { stopWaking(); setBusy(btn, false); });
   }
 
-  /* ---------- MFA challenge / enrolment on the login page  ---------- */
+  /* ---------- MFA challenge / enrolment on the login page ---------- */
 
   function mfaPost(path, json) {
     return fetch(API + path, {
@@ -404,7 +631,7 @@
 
   function submitMfaChallenge() {
     var code = document.getElementById('mfa-code').value.trim();
-    if (!/^\d{6}$/.test(code)) { showMfaLoginError('Enter the 6-digit code from your authenticator app.'); return; }
+    if (!/^\d{6}$/.test(code)) { showMfaLoginError('Enter the 6 digit code from your authenticator app.'); return; }
     var btn = document.getElementById('mfa-btn');
     setBusy(btn, true, 'Verifying…');
     mfaPost('/auth/mfa/challenge', { challengeToken: mfaChallengeToken, code: code })
@@ -452,7 +679,7 @@
     var code = document.getElementById('mfa-enroll-code').value.trim();
     var errEl = document.getElementById('mfa-enroll-error');
     if (!/^\d{6}$/.test(code)) {
-      if (errEl) { errEl.textContent = 'Enter the 6-digit code from your authenticator app.'; errEl.hidden = false; }
+      if (errEl) { errEl.textContent = 'Enter the 6 digit code from your authenticator app.'; errEl.hidden = false; }
       return;
     }
     var btn = document.getElementById('mfa-enroll-btn');
@@ -501,18 +728,33 @@
       var demoBox2 = document.querySelector('.demo-logins');
       if (demoBox2) demoBox2.hidden = true;
     }
+    bindCopyButtons();
+    document.querySelectorAll('[data-exit-to-login]').forEach(function (link) {
+      link.addEventListener('click', function (e) {
+        e.preventDefault();
+        ['forgot-box', 'mfa-box', 'mfa-enroll-box'].forEach(function (id) {
+          var box = document.getElementById(id);
+          if (box) box.hidden = true;
+        });
+        mfaChallengeToken = null;
+        document.getElementById('login-form').hidden = false;
+        var demo = document.querySelector('.demo-logins');
+        if (demo) demo.hidden = false;
+        document.getElementById('login-user').focus();
+      });
+    });
+    var retryBtn = document.getElementById('login-retry');
+    if (retryBtn) retryBtn.addEventListener('click', function () {
+      tryLogin(document.getElementById('login-user').value.trim(), document.getElementById('login-pass').value);
+    });
     var loginForm = document.getElementById('login-form');
     if (loginForm) loginForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      var user = document.getElementById('login-user').value.trim();
-      var pass = document.getElementById('login-pass').value;
-      if (!user || !pass) {
-        var errEl = document.getElementById('login-error');
-        errEl.textContent = 'Enter a username and a password.';
-        errEl.hidden = false;
-        return;
-      }
-      tryLogin(user, pass);
+      var userInput = document.getElementById('login-user');
+      var passInput = document.getElementById('login-pass');
+      if (!userInput.value.trim()) { fieldError(userInput, 'Enter your username.'); return; }
+      if (!passInput.value) { fieldError(passInput, 'Enter your password.'); return; }
+      tryLogin(userInput.value.trim(), passInput.value);
     });
     document.querySelectorAll('.chip-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -553,11 +795,14 @@
     if (forgotLink && forgotBox) forgotLink.addEventListener('click', function (e) {
       e.preventDefault();
       forgotBox.hidden = !forgotBox.hidden;
+      if (!forgotBox.hidden) document.getElementById('forgot-email').focus();
     });
     var forgotForm = document.getElementById('forgot-form');
     if (forgotForm) forgotForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      var email = document.getElementById('forgot-email').value.trim();
+      var emailInput = document.getElementById('forgot-email');
+      var email = emailInput.value.trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { fieldError(emailInput, 'Enter a valid email address.'); return; }
       var note = document.getElementById('forgot-note');
       fetch(API + '/auth/forgot-password', {
         method: 'POST',
@@ -574,7 +819,9 @@
     var resetForm = document.getElementById('reset-form');
     if (resetForm) resetForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      var pw = document.getElementById('reset-pass').value;
+      var pwInput = document.getElementById('reset-pass');
+      var pw = pwInput.value;
+      if (pw.length < 8) { fieldError(pwInput, 'Use at least 8 characters.'); return; }
       var errEl = document.getElementById('reset-error');
       var note = document.getElementById('reset-note');
       fetch(API + '/auth/reset-password', {
@@ -597,7 +844,9 @@
     var inviteForm = document.getElementById('invite-form');
     if (inviteForm) inviteForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      var pw = document.getElementById('invite-pass').value;
+      var pwInput2 = document.getElementById('invite-pass');
+      var pw = pwInput2.value;
+      if (pw.length < 8) { fieldError(pwInput2, 'Use at least 8 characters.'); return; }
       var name = document.getElementById('invite-name').value.trim();
       var errEl = document.getElementById('invite-error');
       var note = document.getElementById('invite-note');
@@ -624,48 +873,67 @@
 
   function tabsForMe() {
     var tabs = [];
-    if (hasPerm('payments.read')) tabs.push({ id: 'overview', label: 'Overview' });
-    if (hasPerm('merchants.read')) tabs.push({ id: 'merchants', label: 'Merchants' });
-    if (hasPerm('payments.read')) tabs.push({ id: 'payments', label: isMerchantViewer() ? 'Transactions' : 'Payments' });
-    if (hasPerm('ledger.read')) tabs.push({ id: 'ledger', label: isMerchantViewer() ? 'Ledger statement' : 'Ledger' });
-    if (hasPerm('settlements.read')) tabs.push({ id: 'settlements', label: 'Settlements' });
-    if (hasPerm('reconciliation.read')) tabs.push({ id: 'reconcile', label: 'Reconcile' });
-    if (hasPerm('exceptions.read')) tabs.push({ id: 'exceptions', label: 'Exceptions' });
-    if (hasPerm('refunds.read') || hasPerm('adjustments.propose')) tabs.push({ id: 'approvals', label: 'Approvals' });
-    if (hasPerm('members.read') || hasPerm('api_credentials.manage') || hasPerm('plan.read') || hasPerm('tenant.read')) tabs.push({ id: 'admin', label: 'Administration' });
-    if (hasPerm('reports.read')) tabs.push({ id: 'reports', label: 'Reports' });
-    if (hasPerm('audit.read')) tabs.push({ id: 'audit', label: 'Audit Log' });
-    if (me && me.platformRoles && me.platformRoles.length) tabs.push({ id: 'platform', label: 'Platform Console' });
-    // Security is per-user, not per-permission: every
-    // signed-in user gets it, including a platform admin with no tenant
-    // membership. That moves the operator tab count from 11 to 12.
-    tabs.push({ id: 'security', label: 'Security' });
+    if (hasPerm('payments.read')) tabs.push({ id: 'overview', label: 'Overview', group: 'Operate' });
+    if (hasPerm('merchants.read')) tabs.push({ id: 'merchants', label: 'Merchants', group: 'Operate' });
+    if (hasPerm('payments.read')) tabs.push({ id: 'payments', label: isMerchantViewer() ? 'Transactions' : 'Payments', group: 'Operate' });
+    if (hasPerm('ledger.read')) tabs.push({ id: 'ledger', label: isMerchantViewer() ? 'Ledger statement' : 'Ledger', group: 'Money' });
+    if (hasPerm('settlements.read')) tabs.push({ id: 'settlements', label: 'Settlements', group: 'Money' });
+    if (hasPerm('reconciliation.read')) tabs.push({ id: 'reconcile', label: 'Reconcile', group: 'Money' });
+    if (hasPerm('exceptions.read')) tabs.push({ id: 'exceptions', label: 'Exceptions', group: 'Money' });
+    if (hasPerm('refunds.read') || hasPerm('adjustments.propose')) tabs.push({ id: 'approvals', label: 'Approvals', group: 'Govern' });
+    if (hasPerm('members.read') || hasPerm('api_credentials.manage') || hasPerm('plan.read') || hasPerm('tenant.read')) tabs.push({ id: 'admin', label: 'Administration', group: 'Govern' });
+    if (hasPerm('reports.read')) tabs.push({ id: 'reports', label: 'Reports', group: 'Govern' });
+    if (hasPerm('audit.read')) tabs.push({ id: 'audit', label: 'Audit log', group: 'Govern' });
+    if (me && me.platformRoles && me.platformRoles.length) tabs.push({ id: 'platform', label: 'Platform console', group: 'Govern' });
+    tabs.push({ id: 'security', label: 'Security', group: 'Govern' });
     return tabs;
   }
 
   function buildTabs() {
     var tabsEl = document.getElementById('tabs');
     if (!tabsEl) return;
-    tabsEl.innerHTML = tabsForMe().map(function (tab) {
-      var badge = tab.id === 'exceptions' ? ' <span id="exc-badge" class="badge" hidden></span>' : '';
-      return '<button type="button" class="tab" data-section="' + tab.id + '">' + esc(tab.label) + badge + '</button>';
+    var groups = ['Operate', 'Money', 'Govern'];
+    tabsEl.innerHTML = groups.map(function (group) {
+      var items = tabsForMe().filter(function (t) { return t.group === group; });
+      if (!items.length) return '';
+      return '<div><p class="nav-group-label">' + group + '</p><div class="nav-group">' +
+        items.map(function (tab) {
+          var badge = tab.id === 'exceptions' ? ' <span id="exc-badge" class="badge" hidden></span>' : '';
+          return '<button type="button" class="tab" data-section="' + tab.id + '">' +
+            '<span>' + esc(tab.label) + '</span>' + badge + '</button>';
+        }).join('') + '</div></div>';
     }).join('');
   }
 
-  function showSection(name) {
-    var allowed = tabsForMe().some(function (t) { return t.id === name; });
+  function showSection(name, opts) {
+    opts = opts || {};
     var tabs = tabsForMe();
+    var allowed = tabs.some(function (t) { return t.id === name; });
     if (!allowed) name = tabs.length ? tabs[0].id : '';
     if (!name) return;
     currentSection = name;
     document.querySelectorAll('#tabs .tab').forEach(function (tab) {
-      tab.classList.toggle('is-active', tab.dataset.section === name);
+      var active = tab.dataset.section === name;
+      tab.classList.toggle('is-active', active);
+      if (active) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
     });
     document.querySelectorAll('.panel-section').forEach(function (section) {
       section.hidden = section.id !== 'section-' + name;
     });
+    var sidebar = document.getElementById('sidebar');
+    if (sidebar) sidebar.classList.remove('is-open');
+    var menuBtn = document.getElementById('menu-btn');
+    if (menuBtn) menuBtn.setAttribute('aria-expanded', 'false');
+    if (!opts.fromHash && window.location.hash !== '#' + name) {
+      history.pushState(null, '', '#' + name);
+    }
     clearMessages();
     if (sectionLoaders[name]) sectionLoaders[name]();
+    if (opts.focus) {
+      var heading = document.querySelector('#section-' + name + ' .heading-5');
+      if (heading) heading.focus();
+    }
   }
 
   function buildWorkspaceSelector() {
@@ -677,14 +945,16 @@
     var label = document.getElementById('workspace-label');
     if (label) label.hidden = false;
     sel.innerHTML = memberships.map(function (w) {
-      return '<option value="' + esc(w.tenantId) + '">' + esc(w.tenantName) + ' (' + esc(w.role) + ')</option>';
+      return '<option value="' + esc(w.tenantId) + '">' + esc(w.tenantName) + ' (' + esc(labelFor(w.role)) + ')</option>';
     }).join('');
     sel.value = me.currentTenantId || '';
   }
 
   function showApp() {
-    document.getElementById('whoami').textContent =
-      'Signed in as ' + me.username + ' (' + roleLabel().toLowerCase() + ')';
+    document.body.classList.remove('booting');
+    var boot = document.getElementById('boot-skeleton');
+    if (boot) boot.hidden = true;
+    document.getElementById('whoami').textContent = me.username;
     var badge = document.getElementById('role-badge');
     badge.textContent = roleLabel();
     badge.hidden = false;
@@ -693,8 +963,8 @@
       if (isMerchantViewer()) {
         var assigned = assignedMerchantIds();
         banner.innerHTML = assigned.length
-          ? 'Merchant Portal — the server shows you only your assigned merchant(s). Pick one below to view it.'
-          : 'Merchant Portal — no merchants are assigned to you yet. Ask your workspace admin to assign one.';
+          ? 'Merchant portal. The server shows you only your assigned merchants. Pick one below to view it.'
+          : 'Merchant portal. No merchants are assigned to you yet. Ask your workspace admin to assign one.';
         banner.hidden = false;
       } else if (currentRole() === 'AUDITOR') {
         banner.textContent = 'You are signed in as auditor. This view is read only.';
@@ -709,9 +979,11 @@
     fetchMerchants().then(function () {
       fillMerchantSelects();
       if (currentSection === 'overview') sectionLoaders.overview();
+      if (currentSection === 'ledger') sectionLoaders.ledger();
     });
     if (hasPerm('exceptions.read')) refreshExceptionBadge();
-    showSection(tabsForMe().length ? tabsForMe()[0].id : 'overview');
+    var fromHash = window.location.hash.replace('#', '');
+    showSection(fromHash || (tabsForMe().length ? tabsForMe()[0].id : 'overview'), { fromHash: !!fromHash });
   }
 
   function switchWorkspace(tenantId) {
@@ -727,12 +999,26 @@
   }
 
   function initConsolePage() {
+    bindCopyButtons();
+    bindConfirmPanel();
+    var stopBootWaking = startWaking('boot-waking', 'boot-waking-seconds');
     api('/me')
       .then(function (data) {
         me = data;
         showApp();
       })
-      .catch(function () { window.location.href = '/login.html'; });
+      .catch(function () { window.location.href = '/login.html'; })
+      .finally(function () { stopBootWaking(); });
+    var menuBtn = document.getElementById('menu-btn');
+    if (menuBtn) menuBtn.addEventListener('click', function () {
+      var sidebar = document.getElementById('sidebar');
+      var open = sidebar.classList.toggle('is-open');
+      menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    window.addEventListener('hashchange', function () {
+      var name = window.location.hash.replace('#', '');
+      if (name && name !== currentSection && me) showSection(name, { fromHash: true, focus: true });
+    });
 
     document.getElementById('logout-btn').addEventListener('click', signOut);
 
@@ -743,7 +1029,7 @@
 
     document.getElementById('tabs').addEventListener('click', function (e) {
       var tab = e.target.closest('.tab');
-      if (tab) showSection(tab.dataset.section);
+      if (tab) showSection(tab.dataset.section, { focus: true });
     });
 
     document.querySelectorAll('[data-refresh]').forEach(function (btn) {
@@ -766,10 +1052,10 @@
       .then(function (status) {
         var lines = [];
         lines.push(status.mfaEnabled
-          ? 'Two-factor authentication is ON for your sign-in.'
-          : 'Two-factor authentication is OFF for your sign-in.');
+          ? 'Two factor authentication is on for your sign-in.'
+          : 'Two factor authentication is off for your sign-in.');
         if (status.mfaRequired) {
-          lines.push('Your platform-admin role requires two-factor authentication: '
+          lines.push('Your platform-admin role requires two factor authentication: '
             + (status.mfaEnabled ? 'you meet that requirement.' : 'turn it on below.'));
         }
         if (status.mfaEnabled) {
@@ -802,7 +1088,7 @@
           if (secretEl) secretEl.value = data.secret || '';
           document.getElementById('mfa-setup').hidden = false;
           startBtn.hidden = true;
-          showNote('Add the account to your authenticator app, then enter the 6-digit code to finish.');
+          showNote('Add the account to your authenticator app, then enter the 6 digit code to finish.');
         })
         .catch(function (err) { showError(err.message); })
         .finally(function () { setBusy(startBtn, false); });
@@ -812,7 +1098,7 @@
     if (setupForm) setupForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var code = document.getElementById('mfa-setup-code').value.trim();
-      if (!/^\d{6}$/.test(code)) { showError('Enter the 6-digit code from your authenticator app.'); return; }
+      if (!/^\d{6}$/.test(code)) { showError('Enter the 6 digit code from your authenticator app.'); return; }
       var btn = document.getElementById('mfa-setup-verify');
       setBusy(btn, true, 'Verifying…');
       api('/auth/mfa/verify', { method: 'POST', json: { code: code } })
@@ -821,7 +1107,7 @@
           if (list) list.textContent = (data.recoveryCodes || []).join('\n');
           document.getElementById('mfa-setup-codes-box').hidden = false;
           document.getElementById('mfa-setup').hidden = true;
-          showNote('Two-factor authentication is on. Save the recovery codes above — they are shown only once.');
+          showNote('Two factor authentication is on. Save the recovery codes above, they are shown only once.', document.getElementById('mfa-setup-codes-box'));
           sectionLoaders.security();
         })
         .catch(function (err) { showError(err.message); })
@@ -833,16 +1119,14 @@
       e.preventDefault();
       var password = document.getElementById('mfa-disable-pass').value;
       var code = document.getElementById('mfa-disable-code').value.trim();
-      if (!password || !/^\d{6}$/.test(code)) {
-        showError('Enter your password and the current 6-digit code.');
-        return;
-      }
+      if (!password) { fieldError(document.getElementById('mfa-disable-pass'), 'Enter your password.'); return; }
+      if (!/^\d{6}$/.test(code)) { fieldError(document.getElementById('mfa-disable-code'), 'Enter the current 6 digit code.'); return; }
       var btn = document.getElementById('mfa-disable-btn');
       setBusy(btn, true, 'Disabling…');
       api('/auth/mfa/disable', { method: 'POST', json: { password: password, code: code } })
         .then(function () {
           e.target.reset();
-          showNote('Two-factor authentication is off.');
+          showNote('Two factor authentication is off.', document.getElementById('mfa-status'));
           sectionLoaders.security();
         })
         .catch(function (err) { showError(err.message); })
@@ -873,7 +1157,7 @@
         return;
       }
       if (picker) picker.hidden = true;
-      if (title) title.textContent = 'Overview — ' + merchantName(viewedMerchantId);
+      if (title) title.textContent = 'Overview · ' + merchantName(viewedMerchantId);
     } else {
       if (picker) picker.hidden = true;
       if (title) title.textContent = 'Overview';
@@ -896,27 +1180,39 @@
       var captured = settled.reduce(function (sum, p) { return sum + (p.capturedPaise || 0); }, 0);
       var refunded = payments.reduce(function (sum, p) { return sum + (p.refundedPaise || 0); }, 0);
       var payable = settled.reduce(function (sum, p) { return sum + (p.netPayablePaise || 0); }, 0);
+      var queue = document.getElementById('overview-queue');
+      var awaiting = payments.filter(function (p) { return p.status === 'CREATED' || p.status === 'AUTHORIZED'; }).length;
+      if (queue) {
+        queue.innerHTML = '<div class="queue-grid">' +
+          '<button type="button" class="queue-card" data-goto="exceptions"><p class="stat-label">Open exceptions</p><p class="stat-value">' + openTotal + '</p><p class="stat-sub">Waiting in Exceptions. Open the queue.</p></button>' +
+          '<button type="button" class="queue-card" data-goto="payments"><p class="stat-label">Payments awaiting capture</p><p class="stat-value">' + awaiting + '</p><p class="stat-sub">Created or authorized, in the latest ' + payments.length + ' payments loaded.</p></button>' +
+          '<button type="button" class="queue-card" data-goto="settlements"><p class="stat-label">Captured, ready to settle</p><p class="stat-value">' + settled.length + '</p><p class="stat-sub">Captured or refunded, in the latest ' + payments.length + ' payments loaded. Preview a settlement.</p></button>' +
+          '</div>';
+        queue.querySelectorAll('[data-goto]').forEach(function (btn) {
+          btn.addEventListener('click', function () { showSection(btn.dataset.goto, { focus: true }); });
+        });
+      }
       if (scoped) {
         cards.innerHTML =
-          statCard('Captured amount', rupees(captured), settled.length + ' captured payments') +
-          statCard('Refunded amount', rupees(refunded), 'refunded in total') +
-          statCard('Net payable', rupees(payable), 'owed to this merchant') +
-          statCard('Payments', payments.length, 'in total');
+          statCard('Captured amount', rupees(captured), 'In the latest ' + payments.length + ' payments loaded') +
+          statCard('Refunded amount', rupees(refunded), 'In the latest ' + payments.length + ' payments loaded') +
+          statCard('Net payable', rupees(payable), 'Owed to this merchant, latest payments only') +
+          statCard('Payments loaded', payments.length, 'Latest first, up to 100');
       } else {
         cards.innerHTML =
-          statCard('Merchants', merchantList().length, 'loaded from the server') +
-          statCard('Payments', payments.length, settled.length + ' captured or refunded') +
-          statCard('Captured volume', rupees(captured), 'gross, all payments') +
-          statCard('Merchant payable', rupees(payable), openTotal + ' open exceptions');
+          statCard('Merchants loaded', merchantList().length, 'Up to 100 loaded from the server') +
+          statCard('Payments loaded', payments.length, settled.length + ' captured or refunded among them') +
+          statCard('Captured volume', rupees(captured), 'Gross, in the latest ' + payments.length + ' payments') +
+          statCard('Merchant payable', rupees(payable), 'In the latest payments. ' + openTotal + ' open exceptions');
       }
       if (!payments.length) {
         recent.innerHTML = emptyState('No payments yet', 'Create a payment in the Payments section to see it here.');
         return;
       }
-      recent.innerHTML = tableHtml(
+      recent.innerHTML = '<p class="list-meta">Showing ' + Math.min(8, payments.length) + ' of the latest ' + payments.length + ' payments loaded. These are not account totals.</p>' + tableHtml(
         ['Reference', 'Merchant', 'Status', 'Amount', 'Captured', 'Fee'],
         payments.slice(0, 8).map(function (p) {
-          return '<tr><td class="mono">' + esc(p.merchantReference) + '</td><td>' + esc(merchantName(p.merchantId)) +
+          return '<tr><td>' + refHtml(p.merchantReference) + '</td><td>' + esc(merchantName(p.merchantId)) +
             '</td><td>' + statusChip(p.status) + '</td><td class="num">' + rupees(p.amountPaise) +
             '</td><td class="num">' + rupees(p.capturedPaise) + '</td><td class="num">' + rupees(p.feePaise) + '</td></tr>';
         }).join('')
@@ -950,11 +1246,11 @@
         : 'Create one with the form above.');
       return;
     }
-    box.innerHTML = tableHtml(
-      ['Name', 'Code', 'ID', ''],
+    box.innerHTML = '<p class="list-meta">Showing ' + list.length + ' merchants' + (list.length >= 100 ? ', the first 100 loaded' : '') + '. Copy the full ID wherever a form asks for it.</p>' + tableHtml(
+      ['Name', 'Code', 'Merchant ID', ''],
       list.map(function (m) {
         return '<tr><td>' + esc(m.name) + '</td><td class="mono">' + esc(m.merchantCode) +
-          '</td><td class="mono">' + esc(shortId(m.id)) + '…</td>' +
+          '</td><td>' + refHtml(m.id, shortId(m.id) + '…') + '</td>' +
           '<td><button class="btn btn-secondary btn-sm" type="button" data-ledger="' + esc(m.id) +
           '">View ledger</button></td></tr>';
       }).join('')
@@ -990,36 +1286,37 @@
           box.innerHTML = emptyState('No payments match', 'Try a different filter, or create a payment above.');
           return;
         }
-        box.innerHTML = tableHtml(
-          ['Reference', 'Merchant', 'Status', 'Amount', 'Captured', 'Refunded', 'Fee', 'Net payable', 'Actions'],
-          list.map(paymentRow).join('')
-        );
+        var canAct = hasPerm('payments.authorize') || hasPerm('payments.capture') || hasPerm('payments.void') || hasPerm('refunds.request');
+        var headers = ['Reference', 'Merchant', 'Status', 'Amount', 'Captured', 'Refunded', 'Fee', 'Net payable'];
+        if (canAct) headers.push('Actions');
+        box.innerHTML = '<p class="list-meta">Showing ' + list.length + ' of ' + (page.totalElements != null ? page.totalElements : list.length) + ' payments that match, latest first.</p>' +
+          tableHtml(headers, list.map(function (p) { return paymentRow(p, canAct); }).join(''));
       })
       .catch(function (err) { showError(err.message); });
   }
 
-  function paymentRow(p) {
+  function paymentRow(p, canAct) {
     var actions = '';
     if (p.status === 'CREATED' && hasPerm('payments.authorize')) {
-      actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="authorize" data-id="' + p.id + '">Authorize</button>';
+      actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="authorize" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '">Authorize</button>';
     }
     if (p.status === 'CREATED' && hasPerm('payments.void')) {
-      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '">Void</button>';
+      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '">Void</button>';
     }
     if (p.status === 'AUTHORIZED' && hasPerm('payments.capture')) {
-      actions += '<button class="btn btn-primary btn-sm" type="button" data-act="capture" data-id="' + p.id + '" data-amount="' + p.amountPaise + '">Capture</button>';
+      actions += '<button class="btn btn-primary btn-sm" type="button" data-act="capture" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.amountPaise + '">Capture</button>';
     }
     if (p.status === 'AUTHORIZED' && hasPerm('payments.void')) {
-      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '">Void</button>';
+      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '">Void</button>';
     }
     if ((p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED') && hasPerm('refunds.request')) {
-      actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="refund" data-id="' + p.id + '" data-amount="' + p.refundablePaise + '">Refund</button>';
+      actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="refund" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.refundablePaise + '">Refund</button>';
     }
-    return '<tr><td class="mono">' + esc(p.merchantReference) + '</td><td>' + esc(merchantName(p.merchantId)) +
+    return '<tr><td>' + refHtml(p.merchantReference) + '</td><td>' + esc(merchantName(p.merchantId)) +
       '</td><td>' + statusChip(p.status) + '</td><td class="num">' + rupees(p.amountPaise) +
       '</td><td class="num">' + rupees(p.capturedPaise) + '</td><td class="num">' + rupees(p.refundedPaise) +
-      '</td><td class="num">' + rupees(p.feePaise) + '</td><td class="num">' + rupees(p.netPayablePaise) +
-      '</td><td><div class="row-actions">' + (actions || '<span class="caption-2 muted">No actions</span>') + '</div></td></tr>';
+      '</td><td class="num">' + rupees(p.feePaise) + '</td><td class="num">' + rupees(p.netPayablePaise) + '</td>' +
+      (canAct ? '<td><div class="row-actions">' + (actions || '<span class="caption-2 muted">—</span>') + '</div></td>' : '') + '</tr>';
   }
 
   /* ---------- ledger ---------- */
@@ -1028,8 +1325,11 @@
     fillMerchantSelects();
     var title = document.getElementById('ledger-title');
     if (title) title.textContent = isMerchantViewer() ? 'Ledger statement' : 'Ledger';
+    var select = document.getElementById('ledger-merchant');
     if (isMerchantViewer() && viewedMerchantId) {
       loadLedger(viewedMerchantId, document.getElementById('ledger-view'));
+    } else if (select && select.value) {
+      loadLedger(select.value, document.getElementById('ledger-view'));
     }
   };
 
@@ -1047,19 +1347,23 @@
           box.innerHTML = head + emptyState('No journal entries yet', 'Capture a payment for this merchant to post the first entry.');
           return;
         }
-        var rows = entries.map(function (en) {
-          var lines = (en.lines || []).map(function (line) {
-            return '<tr><td class="mono">' + esc(line.accountCode) + ' ' + esc(line.accountName) +
-              '</td><td class="num">' + (line.debitPaise ? rupees(line.debitPaise) : '—') +
-              '</td><td class="num">' + (line.creditPaise ? rupees(line.creditPaise) : '—') + '</td></tr>';
+        box.innerHTML = head + '<p class="list-meta">Showing ' + entries.length + ' journal entries for this merchant. Each card proves its own balance.</p>' +
+          entries.map(function (en) {
+            var balanced = Number(en.totalDebitsPaise) === Number(en.totalCreditsPaise);
+            var lines = (en.lines || []).map(function (line) {
+              var side = line.debitPaise ? 'Dr' : 'Cr';
+              return '<tr><td class="mono">' + side + '</td><td><span class="mono">' + esc(line.accountCode) + '</span> ' + esc(line.accountName) +
+                '</td><td class="num">' + (line.debitPaise ? rupees(line.debitPaise) : '—') +
+                '</td><td class="num">' + (line.creditPaise ? rupees(line.creditPaise) : '—') + '</td></tr>';
+            }).join('');
+            return '<article class="ledger-entry"><div class="ledger-entry-head"><div>' +
+              '<h3 class="title-2">' + esc(en.description || labelFor(en.businessType)) + '</h3>' +
+              '<p class="caption-2 muted">Entry ' + refHtml(en.entryRef) + (en.createdAt ? ' · ' + esc(fmtDateTime(en.createdAt)) : '') + '</p></div>' +
+              (balanced
+                ? '<span class="balanced">Balanced · debits ' + rupees(en.totalDebitsPaise) + ' = credits ' + rupees(en.totalCreditsPaise) + '</span>'
+                : '<span class="unbalanced">Not balanced · debits ' + rupees(en.totalDebitsPaise) + ', credits ' + rupees(en.totalCreditsPaise) + '</span>') +
+              '</div>' + tableHtml(['Side', 'Account', 'Debit', 'Credit'], lines) + '</article>';
           }).join('');
-          return '<tr><td class="mono">' + esc(en.entryRef) + '</td><td>' + esc(en.description || en.businessType) +
-            '</td><td class="num">' + rupees(en.totalDebitsPaise) + '</td><td class="num">' + rupees(en.totalCreditsPaise) +
-            '</td></tr>' +
-            (lines ? '<tr><td></td><td colspan="3"><div class="table-wrap">' +
-              tableHtml(['Account', 'Debit', 'Credit'], lines) + '</div></td></tr>' : '');
-        }).join('');
-        box.innerHTML = head + tableHtml(['Entry', 'Description', 'Total debits', 'Total credits'], rows);
       })
       .catch(function (err) { showError(err.message); });
   }
@@ -1072,24 +1376,29 @@
     if (form) form.hidden = !hasPerm('settlements.create');
   };
 
+  function waterfallHtml(gross, fees, refunds, net) {
+    return '<div class="waterfall">' +
+      '<div><span>Gross</span><strong>' + rupees(gross) + '</strong></div>' +
+      '<div><span>Fees at 2%</span><strong>' + rupees(fees) + '</strong></div>' +
+      '<div><span>Refunds</span><strong>' + rupees(refunds) + '</strong></div>' +
+      '<div><span>Net payable</span><strong>' + rupees(net) + '</strong></div></div>';
+  }
   function renderSettlement(s) {
     var box = document.getElementById('settlement-view');
     if (!box) return;
     var items = (s.items || []).map(function (item) {
-      return '<tr><td class="mono">' + esc(item.merchantReference) + '</td><td class="num">' + rupees(item.grossAmountPaise) +
+      return '<tr><td>' + refHtml(item.merchantReference) + '</td><td class="num">' + rupees(item.grossAmountPaise) +
         '</td><td class="num">' + rupees(item.feeAmountPaise) + '</td><td class="num">' + rupees(item.refundAmountPaise) +
         '</td><td class="num">' + rupees(item.netPayablePaise) + '</td></tr>';
     }).join('');
     box.innerHTML = '<div class="card space-bottom"><h3 class="title-2">Settlement ' + esc(s.batchRef) + ' ' + statusChip(s.status) + '</h3>' +
+      waterfallHtml(s.grossAmountPaise, s.feeAmountPaise, s.refundAmountPaise, s.netPayablePaise) +
       '<dl class="kv"><dt>Merchant</dt><dd>' + esc(merchantName(s.merchantId)) + '</dd>' +
-      '<dt>Batch ID</dt><dd class="mono">' + esc(s.id) + '</dd>' +
-      '<dt>Period</dt><dd>' + esc(s.periodStart) + ' to ' + esc(s.periodEnd) + '</dd>' +
-      '<dt>Gross</dt><dd>' + rupees(s.grossAmountPaise) + '</dd>' +
-      '<dt>Fees</dt><dd>' + rupees(s.feeAmountPaise) + '</dd>' +
-      '<dt>Refunds</dt><dd>' + rupees(s.refundAmountPaise) + '</dd>' +
-      '<dt>Net payable</dt><dd>' + rupees(s.netPayablePaise) + '</dd>' +
+      '<dt>Batch reference</dt><dd>' + refHtml(s.batchRef) + '</dd>' +
+      '<dt>Settlement ID</dt><dd>' + refHtml(s.id) + '</dd>' +
+      '<dt>Period</dt><dd>' + esc(fmtDate(s.periodStart)) + ' to ' + esc(fmtDate(s.periodEnd)) + '</dd>' +
       '<dt>Items</dt><dd>' + s.itemCount + '</dd></dl></div>' +
-      (items ? tableHtml(['Payment', 'Gross', 'Fee', 'Refund', 'Net'], items) :
+      (items ? '<p class="list-meta">Showing all ' + (s.items || []).length + ' items in this settlement.</p>' + tableHtml(['Payment', 'Gross', 'Fee', 'Refund', 'Net'], items) :
         emptyState('No items in this settlement', 'The period had no captured payments waiting to settle.')) +
       '<div id="payout-view"></div>';
     loadPayouts(s);
@@ -1099,21 +1408,35 @@
     var box = document.getElementById('preview-view');
     if (!box) return;
     var items = (p.items || []).map(function (item) {
-      return '<tr><td class="mono">' + esc(item.merchantReference) + '</td><td class="num">' + rupees(item.grossAmountPaise) +
+      return '<tr><td>' + refHtml(item.merchantReference) + '</td><td class="num">' + rupees(item.grossAmountPaise) +
         '</td><td class="num">' + rupees(item.feeAmountPaise) + '</td><td class="num">' + rupees(item.refundAmountPaise) +
         '</td><td class="num">' + rupees(item.netPayablePaise) + '</td></tr>';
     }).join('');
-    box.innerHTML = '<div class="card space-bottom"><h3 class="title-2">Settlement preview — nothing created</h3>' +
+    var canBuild = hasPerm('settlements.create');
+    box.innerHTML = '<div class="card space-bottom"><h3 class="title-2">Settlement preview, nothing created</h3>' +
+      waterfallHtml(p.grossAmountPaise, p.feeAmountPaise, p.refundAmountPaise, p.netPayablePaise) +
       '<dl class="kv"><dt>Merchant</dt><dd>' + esc(merchantName(p.merchantId)) + '</dd>' +
-      '<dt>Period</dt><dd>' + esc(p.periodStart) + ' to ' + esc(p.periodEnd) + '</dd>' +
-      '<dt>Cutoff</dt><dd>' + esc(p.cutoffAt) + ' (' + esc(p.cutoffTimezone) + ', ' + esc(p.cutoffPolicy) + ')</dd>' +
-      '<dt>Gross</dt><dd>' + rupees(p.grossAmountPaise) + '</dd>' +
-      '<dt>Fees</dt><dd>' + rupees(p.feeAmountPaise) + '</dd>' +
-      '<dt>Refunds</dt><dd>' + rupees(p.refundAmountPaise) + '</dd>' +
-      '<dt>Net payable</dt><dd>' + rupees(p.netPayablePaise) + '</dd>' +
-      '<dt>Items</dt><dd>' + p.itemCount + '</dd></dl></div>' +
-      (items ? tableHtml(['Payment', 'Gross', 'Fee', 'Refund', 'Net'], items) :
+      '<dt>Period</dt><dd>' + esc(fmtDate(p.periodStart)) + ' to ' + esc(fmtDate(p.periodEnd)) + '</dd>' +
+      '<dt>Cutoff</dt><dd>' + esc(fmtDateTime(p.cutoffAt)) + ' (' + esc(p.cutoffTimezone || '') + ', ' + esc(labelFor(p.cutoffPolicy)) + ')</dd>' +
+      '<dt>Items</dt><dd>' + p.itemCount + '</dd></dl>' +
+      (canBuild ? '<button class="btn btn-primary" type="button" id="preview-to-build">Use these inputs to build</button>' : '') +
+      '</div>' +
+      (items ? '<p class="list-meta">Showing all ' + (p.items || []).length + ' items the settlement would include.</p>' + tableHtml(['Payment', 'Gross', 'Fee', 'Refund', 'Net'], items) :
         emptyState('Nothing would settle in this period', 'No captured payments are waiting to settle for this merchant in the period.'));
+    var toBuild = document.getElementById('preview-to-build');
+    if (toBuild) toBuild.addEventListener('click', function () {
+      carryPreviewToBuild(p);
+      document.getElementById('settlement-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.getElementById('s-submit').focus();
+    });
+  }
+  function carryPreviewToBuild(p) {
+    var merchant = document.getElementById('s-merchant');
+    var start = document.getElementById('s-start');
+    var end = document.getElementById('s-end');
+    if (merchant && p.merchantId) merchant.value = p.merchantId;
+    if (start && p.periodStart) start.value = String(p.periodStart).slice(0, 10);
+    if (end && p.periodEnd) end.value = String(p.periodEnd).slice(0, 10);
   }
 
   /* Payout attempts for a settlement, oldest first. The list is readable
@@ -1130,7 +1453,7 @@
         var rows = list.map(function (a) {
           return '<tr><td>' + a.attemptNumber + '</td><td>' + statusChip(a.status) +
             '</td><td class="num">' + rupees(a.amountPaise) + '</td><td>' + esc(a.failureReason || '—') +
-            '</td><td>' + esc(a.createdAt || '') + '</td></tr>';
+            '</td><td>' + esc(fmtDateTime(a.createdAt)) + '</td></tr>';
         }).join('');
         var table = list.length ? tableHtml(['Attempt', 'Status', 'Amount', 'Failure reason', 'Created'], rows)
           : emptyState('No payout attempts yet', 'Trigger a payout attempt below to pay this settlement out.');
@@ -1139,8 +1462,9 @@
           actions = '<div class="card space-top"><h3 class="title-2">Trigger a payout attempt</h3>' +
             '<p class="body-3 muted">Payouts are simulated: no real money moves. A succeeded attempt posts the payout once; a failed attempt can be retried with a new attempt.</p>' +
             '<form id="payout-form" novalidate>' +
-            '<label class="field-inline"><input type="checkbox" id="payout-simulate-failure"> ' +
-            'Simulate failure (test only — the simulated processor fails this attempt)</label>' +
+            '<div class="quarantine"><p class="caption-2"><strong>Test control, kept apart from the payout action.</strong></p>' +
+            '<label class="check-row"><input type="checkbox" id="payout-simulate-failure"> ' +
+            '<span>Simulate failure. The simulated processor fails this attempt on purpose so retry and abandon can be tested.</span></label></div>' +
             '<button class="btn btn-primary" type="submit" id="payout-submit">Trigger payout attempt</button></form></div>';
         }
         var succeeded = list.some(function (a) { return a.status === 'SUCCEEDED'; });
@@ -1157,30 +1481,42 @@
           if (!hasPerm('settlements.process')) { showError('Your role cannot trigger payout attempts.'); return; }
           var btn = document.getElementById('payout-submit');
           var simulate = !!document.getElementById('payout-simulate-failure').checked;
-          setBusy(btn, true, 'Triggering…');
+          var proceed = simulate
+            ? openConfirm({ title: 'Simulate a failed payout?', body: 'This test control makes the simulated processor fail the attempt for settlement ' + batch.batchRef + '. The settlement stays completed and a new attempt can be triggered afterwards.', confirmLabel: 'Simulate failure', danger: true })
+            : Promise.resolve({ value: null });
+          proceed.then(function (choice) {
+            if (!choice) return;
+            setBusy(btn, true, 'Triggering…');
           api('/settlements/' + encodeURIComponent(batch.id) + '/payouts', {
             method: 'POST',
             idempotencyKey: randomKey('payout-'),
             json: { simulateFailure: simulate }
           }).then(function (a) {
-            showNote('Payout attempt ' + a.attemptNumber + ' ' + a.status.toLowerCase() + ' (' + rupees(a.amountPaise) + ').');
+            showNote('Payout attempt ' + a.attemptNumber + ' ' + labelFor(a.status).toLowerCase() + ' (' + rupees(a.amountPaise) + ').', document.getElementById('settlement-view'));
             return api('/settlements/' + encodeURIComponent(batch.id));
           }).then(renderSettlement)
             .catch(function (err) { showError(err.message); })
             .finally(function () { setBusy(btn, false); });
+          });
         });
         var abandonBtn = document.getElementById('payout-abandon-btn');
         if (abandonBtn) abandonBtn.addEventListener('click', function () {
           if (!hasPerm('settlements.cancel')) { showError('Your role cannot abandon payouts.'); return; }
-          if (!confirm('Abandon the payout for this settlement? The settlement becomes FAILED and no further payout attempts are accepted.')) return;
-          setBusy(abandonBtn, true, 'Abandoning…');
-          api('/settlements/' + encodeURIComponent(batch.id) + '/payouts/abandon', { method: 'POST', json: {} })
-            .then(function (s) {
-              showNote('Settlement ' + s.batchRef + ' marked FAILED.');
-              renderSettlement(s);
-            })
-            .catch(function (err) { showError(err.message); })
-            .finally(function () { setBusy(abandonBtn, false); });
+          openConfirm({
+            title: 'Abandon this payout?',
+            body: 'Settlement ' + batch.batchRef + ' becomes failed and no further payout attempts are accepted. Failed is terminal. Net payable is ' + rupees(batch.netPayablePaise) + '.',
+            confirmLabel: 'Abandon payout', danger: true
+          }).then(function (choice) {
+            if (!choice) return;
+            setBusy(abandonBtn, true, 'Abandoning…');
+            api('/settlements/' + encodeURIComponent(batch.id) + '/payouts/abandon', { method: 'POST', json: {} })
+              .then(function (s) {
+                renderSettlement(s);
+                showNote('Settlement ' + s.batchRef + ' marked failed.', document.getElementById('settlement-view'));
+              })
+              .catch(function (err) { showError(err.message); })
+              .finally(function () { setBusy(abandonBtn, false); });
+          });
         });
       })
       .catch(function (err) { showError(err.message); });
@@ -1191,9 +1527,9 @@
   function renderImport(imp) {
     var box = document.getElementById('import-view');
     if (!box) return;
-    box.innerHTML = '<div class="card"><h3 class="title-2">Import ' + esc(shortId(imp.id)) + '…</h3>' +
-      '<dl class="kv"><dt>File</dt><dd>' + esc(imp.fileName) + '</dd>' +
-      '<dt>Status</dt><dd>' + esc(imp.status) + '</dd>' +
+    box.innerHTML = '<div class="card"><h3 class="title-2">Import ' + esc(shortId(imp.id)) + '… ' + statusChip(imp.status) + '</h3>' +
+      '<dl class="kv"><dt>Import ID</dt><dd>' + refHtml(imp.id) + '</dd>' +
+      '<dt>File</dt><dd>' + esc(imp.fileName) + '</dd>' +
       '<dt>Total rows</dt><dd>' + imp.totalRows + '</dd>' +
       '<dt>Matched</dt><dd>' + imp.matchedCount + '</dd>' +
       '<dt>Exceptions</dt><dd>' + imp.exceptionCount + '</dd>' +
@@ -1201,7 +1537,7 @@
       (imp.exceptionCount ? '<button class="btn btn-secondary" type="button" id="goto-exceptions">View exceptions</button>' : '') +
       '</div>';
     var gotoBtn = document.getElementById('goto-exceptions');
-    if (gotoBtn) gotoBtn.addEventListener('click', function () { showSection('exceptions'); });
+    if (gotoBtn) gotoBtn.addEventListener('click', function () { showSection('exceptions', { focus: true }); });
   }
 
   /* ---------- exceptions ---------- */
@@ -1223,18 +1559,19 @@
           box.innerHTML = emptyState('No exceptions here', 'Clean statements raise none. Mismatched or unknown rows show up here.');
           return;
         }
-        box.innerHTML = tableHtml(
-          ['Type', 'Severity', 'Status', 'Description', 'Notes', 'Actions'],
-          list.map(function (ex) {
+        var canResolve = hasPerm('exceptions.approve_resolution');
+        var headers = ['Type', 'Severity', 'Status', 'Description', 'Notes'];
+        if (canResolve) headers.push('Actions');
+        box.innerHTML = '<p class="list-meta">Showing ' + list.length + ' of ' + (page.totalElements != null ? page.totalElements : list.length) + ' exceptions that match, latest first.</p>' +
+          tableHtml(headers, list.map(function (ex) {
             var resolve = '';
-            if (hasPerm('exceptions.approve_resolution') && ex.status === 'OPEN') {
-              resolve = '<button class="btn btn-secondary btn-sm" type="button" data-resolve="' + ex.id + '">Resolve</button>';
+            if (canResolve && ex.status === 'OPEN') {
+              resolve = '<button class="btn btn-secondary btn-sm" type="button" data-resolve="' + ex.id + '" data-desc="' + esc(ex.description || labelFor(ex.type)) + '">Resolve</button>';
             }
-            return '<tr><td>' + esc(ex.type) + '</td><td>' + esc(ex.severity) + '</td><td>' + statusChip(ex.status) +
-              '</td><td>' + esc(ex.description || '') + '</td><td>' + esc(ex.resolutionNotes || '—') +
-              '</td><td><div class="row-actions">' + (resolve || '<span class="caption-2 muted">—</span>') + '</div></td></tr>';
-          }).join('')
-        );
+            return '<tr><td>' + esc(labelFor(ex.type)) + '</td><td>' + esc(labelFor(ex.severity)) + '</td><td>' + statusChip(ex.status) +
+              '</td><td>' + esc(ex.description || '') + '</td><td>' + esc(ex.resolutionNotes || '—') + '</td>' +
+              (canResolve ? '<td><div class="row-actions">' + (resolve || '<span class="caption-2 muted">—</span>') + '</div></td>' : '') + '</tr>';
+          }).join(''));
       })
       .catch(function (err) { showError(err.message); });
   }
@@ -1269,16 +1606,19 @@
           refundBox.innerHTML = emptyState('No pending refund approvals', 'Refunds above the tenant threshold wait here for a second manager.');
           return;
         }
-        refundBox.innerHTML = tableHtml(['Payment', 'Amount', 'Requested by', 'Status', 'Actions'],
+        var canDecideRefund = hasPerm('refunds.approve');
+        var refundHeaders = ['Payment ID', 'Amount', 'Requested by', 'Status'];
+        if (canDecideRefund) refundHeaders.push('Actions');
+        refundBox.innerHTML = '<p class="list-meta">Showing all ' + list.length + ' pending refund approvals.</p>' + tableHtml(refundHeaders,
           list.map(function (a) {
             var decide = '';
             if (hasPerm('refunds.approve')) {
-              decide = '<button class="btn btn-primary btn-sm" type="button" data-refund-approve="' + a.id + '">Approve</button>' +
-                ' <button class="btn btn-ghost btn-sm" type="button" data-refund-reject="' + a.id + '">Reject</button>';
+              decide = '<button class="btn btn-primary btn-sm" type="button" data-refund-approve="' + a.id + '" data-amount="' + a.amountPaise + '">Approve</button>' +
+                ' <button class="btn btn-ghost btn-sm" type="button" data-refund-reject="' + a.id + '" data-amount="' + a.amountPaise + '">Reject</button>';
             }
-            return '<tr><td class="mono">' + esc(shortId(a.paymentId)) + '…</td><td class="num">' + rupees(a.amountPaise) +
-              '</td><td>' + esc(a.requestedByEmail || '') + '</td><td>' + statusChip(a.status) +
-              '</td><td><div class="row-actions">' + (decide || '<span class="caption-2 muted">Awaiting a manager</span>') + '</div></td></tr>';
+            return '<tr><td>' + refHtml(a.paymentId, shortId(a.paymentId) + '…') + '</td><td class="num">' + rupees(a.amountPaise) +
+              '</td><td>' + esc(a.requestedByEmail || '') + '</td><td>' + statusChip(a.status) + '</td>' +
+              (canDecideRefund ? '<td><div class="row-actions">' + decide + '</div></td>' : '') + '</tr>';
           }).join(''));
       }).catch(function (err) { showError(err.message); });
     }
@@ -1289,17 +1629,20 @@
           adjBox.innerHTML = emptyState('No pending adjustments', 'Propose an adjustment below; a different manager approves it.');
           return;
         }
-        adjBox.innerHTML = tableHtml(['Merchant', 'Amount', 'Direction', 'Reason', 'Proposed by', 'Status', 'Actions'],
+        var canDecideAdj = hasPerm('adjustments.approve');
+        var adjHeaders = ['Merchant', 'Amount', 'Direction', 'Reason', 'Proposed by', 'Status'];
+        if (canDecideAdj) adjHeaders.push('Actions');
+        adjBox.innerHTML = '<p class="list-meta">Showing all ' + list.length + ' pending adjustments.</p>' + tableHtml(adjHeaders,
           list.map(function (a) {
             var decide = '';
             if (hasPerm('adjustments.approve')) {
-              decide = '<button class="btn btn-primary btn-sm" type="button" data-adj-approve="' + a.id + '">Approve</button>' +
-                ' <button class="btn btn-ghost btn-sm" type="button" data-adj-reject="' + a.id + '">Reject</button>';
+              decide = '<button class="btn btn-primary btn-sm" type="button" data-adj-approve="' + a.id + '" data-amount="' + a.amountPaise + '">Approve</button>' +
+                ' <button class="btn btn-ghost btn-sm" type="button" data-adj-reject="' + a.id + '" data-amount="' + a.amountPaise + '">Reject</button>';
             }
             return '<tr><td>' + esc(merchantName(a.merchantId)) + '</td><td class="num">' + rupees(a.amountPaise) +
-              '</td><td>' + esc(a.direction) + '</td><td>' + esc(a.reason) + '</td><td>' + esc(a.proposedByEmail || '') +
-              '</td><td>' + statusChip(a.status) +
-              '</td><td><div class="row-actions">' + (decide || '<span class="caption-2 muted">Awaiting a manager</span>') + '</div></td></tr>';
+              '</td><td>' + esc(labelFor(a.direction)) + '</td><td>' + esc(a.reason) + '</td><td>' + esc(a.proposedByEmail || '') +
+              '</td><td>' + statusChip(a.status) + '</td>' +
+              (canDecideAdj ? '<td><div class="row-actions">' + decide + '</div></td>' : '') + '</tr>';
           }).join(''));
       }).catch(function (err) { showError(err.message); });
     }
@@ -1348,27 +1691,30 @@
         box.innerHTML = emptyState('No members yet', 'Invite someone to join this workspace.');
         return;
       }
-      box.innerHTML = tableHtml(['User', 'Role', 'Status', 'Assigned merchants', 'Actions'],
+      var canActMembers = hasPerm('members.update_role') || hasPerm('members.disable');
+      var memberHeaders = ['User', 'Role', 'Status', 'Assigned merchants'];
+      if (canActMembers) memberHeaders.push('Actions');
+      box.innerHTML = '<p class="list-meta">Showing all ' + list.length + ' members.</p>' + tableHtml(memberHeaders,
         list.map(function (m) {
           var actions = '';
           if (hasPerm('members.update_role')) {
-            actions += '<select class="member-role" data-membership="' + m.membershipId + '">' +
+            actions += '<select class="member-role" data-membership="' + m.membershipId + '" data-current="' + esc(m.role) + '" data-user="' + esc(m.displayName || m.username) + '" aria-label="Role for ' + esc(m.displayName || m.username) + '">' +
               ['TENANT_OWNER', 'TENANT_ADMIN', 'OPERATIONS_MANAGER', 'OPERATIONS_OPERATOR',
                'RECONCILIATION_OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER'].map(function (r) {
-                return '<option' + (r === m.role ? ' selected' : '') + '>' + r + '</option>';
+                return '<option value="' + r + '"' + (r === m.role ? ' selected' : '') + '>' + esc(labelFor(r)) + '</option>';
               }).join('') + '</select> ';
           }
           if (hasPerm('members.disable')) {
-            actions += '<button class="btn btn-ghost btn-sm" type="button" data-member-disable="' + m.membershipId + '" data-status="' + m.status + '">' +
+            actions += '<button class="btn btn-ghost btn-sm" type="button" data-member-disable="' + m.membershipId + '" data-status="' + m.status + '" data-user="' + esc(m.displayName || m.username) + '">' +
               (m.status === 'ACTIVE' ? 'Disable' : 'Enable') + '</button> ';
           }
           if (hasPerm('members.disable')) {
-            actions += '<button class="btn btn-ghost btn-sm" type="button" data-member-revoke="' + m.membershipId + '">Revoke</button>';
+            actions += '<button class="btn btn-ghost btn-sm" type="button" data-member-revoke="' + m.membershipId + '" data-user="' + esc(m.displayName || m.username) + '">Revoke</button>';
           }
           return '<tr><td>' + esc(m.displayName || m.username) + '<br><span class="caption-2 muted">' + esc(m.email) + '</span></td>' +
-            '<td>' + esc(m.role) + '</td><td>' + statusChip(m.status) + '</td>' +
-            '<td>' + (m.assignedMerchantIds || []).map(function (id) { return esc(merchantName(id)); }).join(', ') + '</td>' +
-            '<td><div class="row-actions">' + (actions || '<span class="caption-2 muted">—</span>') + '</div></td></tr>';
+            '<td>' + esc(labelFor(m.role)) + '</td><td>' + statusChip(m.status) + '</td>' +
+            '<td>' + ((m.assignedMerchantIds || []).map(function (id) { return esc(merchantName(id)); }).join(', ') || '—') + '</td>' +
+            (canActMembers ? '<td><div class="row-actions">' + actions + '</div></td>' : '') + '</tr>';
         }).join(''));
     }).catch(function (err) { showError(err.message); });
   }
@@ -1378,14 +1724,17 @@
     if (!box) return;
     api('/tenants/' + tenantId + '/invitations').then(function (list) {
       if (!list.length) { box.innerHTML = emptyState('No invitations', 'Pending invitations show up here.'); return; }
-      box.innerHTML = tableHtml(['Email', 'Role', 'Status', 'Expires', 'Actions'],
+      var canResend = hasPerm('members.invite');
+      var invHeaders = ['Email', 'Role', 'Status', 'Expires'];
+      if (canResend) invHeaders.push('Actions');
+      box.innerHTML = '<p class="list-meta">Showing all ' + list.length + ' invitations.</p>' + tableHtml(invHeaders,
         list.map(function (inv) {
           var resend = '';
           if (hasPerm('members.invite') && inv.status === 'PENDING') {
             resend = '<button class="btn btn-secondary btn-sm" type="button" data-invite-resend="' + inv.id + '">Resend</button>';
           }
-          return '<tr><td>' + esc(inv.email) + '</td><td>' + esc(inv.role) + '</td><td>' + statusChip(inv.status) +
-            '</td><td class="mono">' + esc(inv.expiresAt || '') + '</td><td>' + (resend || '—') + '</td></tr>';
+          return '<tr><td>' + esc(inv.email) + '</td><td>' + esc(labelFor(inv.role)) + '</td><td>' + statusChip(inv.status) +
+            '</td><td>' + esc(fmtDateTime(inv.expiresAt)) + '</td>' + (canResend ? '<td>' + (resend || '—') + '</td>' : '') + '</tr>';
         }).join(''));
     }).catch(function () { /* invitations list is admin-only; ignore */ });
   }
@@ -1398,11 +1747,14 @@
         box.innerHTML = emptyState('No API credentials', 'Create one to let a merchant system call the API with Basic auth.');
         return;
       }
-      box.innerHTML = tableHtml(['Name', 'Public ID', 'Scopes', 'Status', 'Last used', 'Actions'],
+      var canRevokeCred = hasPerm('api_credentials.manage');
+      var credHeaders = ['Name', 'Public ID', 'Scopes', 'Status', 'Last used'];
+      if (canRevokeCred) credHeaders.push('Actions');
+      box.innerHTML = '<p class="list-meta">Showing all ' + list.length + ' API credentials.</p>' + tableHtml(credHeaders,
         list.map(function (c) {
-          return '<tr><td>' + esc(c.name) + '</td><td class="mono">' + esc(c.publicId) + '</td><td>' + esc(c.scopes || '') +
-            '</td><td>' + statusChip(c.status) + '</td><td>' + esc(c.lastUsedAt || '—') +
-            '</td><td><button class="btn btn-ghost btn-sm" type="button" data-cred-revoke="' + c.id + '">Revoke</button></td></tr>';
+          return '<tr><td>' + esc(c.name) + '</td><td>' + refHtml(c.publicId) + '</td><td>' + esc(c.scopes || '') +
+            '</td><td>' + statusChip(c.status) + '</td><td>' + esc(c.lastUsedAt ? fmtDateTime(c.lastUsedAt) : 'Never') + '</td>' +
+            (canRevokeCred ? '<td><button class="btn btn-ghost btn-sm" type="button" data-cred-revoke="' + c.id + '" data-name="' + esc(c.name) + '">Revoke</button></td>' : '') + '</tr>';
         }).join(''));
     }).catch(function (err) { showError(err.message); });
   }
@@ -1411,7 +1763,7 @@
     var box = document.getElementById('plan-view');
     if (!box) return;
     api('/tenants/' + tenantId + '/plan').then(function (plan) {
-      box.innerHTML = '<dl class="kv"><dt>Plan</dt><dd>' + esc(plan.planCode) + '</dd>' +
+      box.innerHTML = '<dl class="kv"><dt>Plan</dt><dd>' + esc(labelFor(plan.planCode)) + '</dd>' +
         '<dt>Merchants</dt><dd>' + plan.merchantCount + ' of ' + (plan.maxMerchants || '—') + '</dd>' +
         '<dt>Users</dt><dd>' + plan.userCount + ' of ' + (plan.maxUsers || '—') + '</dd>' +
         '<dt>Max import rows</dt><dd>' + (plan.maxImportRows || '—') + '</dd>' +
@@ -1443,7 +1795,7 @@
     api('/tenants/' + me.currentTenantId + '/reports/summary').then(function (r) {
       box.innerHTML = '<div class="stat-grid">' +
         statCard('Captured gross', rupees(r.capturedGrossPaise), r.paymentsCount + ' payments') +
-        statCard('Fees', rupees(r.feePaise), '2 percent on captures') +
+        statCard('Fees', rupees(r.feePaise), '2% on captures') +
         statCard('Merchant payable', rupees(r.merchantPayablePaise), r.merchantsCount + ' merchants') +
         statCard('Open exceptions', String(r.openExceptions), 'need attention') +
         statCard('Settled', rupees(r.settlementsCompletedPaise), 'completed settlements') +
@@ -1476,10 +1828,11 @@
         box.innerHTML = emptyState('No audit events yet', 'Role changes, invitations, approvals and denied access attempts are recorded here.');
         return;
       }
-      box.innerHTML = tableHtml(['When', 'Actor', 'Action', 'Entity', 'Outcome', 'Details'],
+      box.innerHTML = '<p class="list-meta">Showing the latest ' + list.length + ' of ' + (page.totalElements != null ? page.totalElements : list.length) + ' audit events.</p>' +
+        tableHtml(['When', 'Actor', 'Action', 'Entity', 'Outcome', 'Details'],
         list.map(function (e) {
-          return '<tr><td class="mono">' + esc(e.createdAt || '') + '</td><td>' + esc(e.actor || '') +
-            '</td><td>' + esc(e.action) + '</td><td>' + esc(e.entityType || '') + ' ' + esc(shortId(e.entityId)) +
+          return '<tr><td>' + esc(fmtDateTime(e.createdAt)) + '</td><td>' + esc(e.actor || '') +
+            '</td><td>' + esc(labelFor(e.action)) + '</td><td>' + esc(labelFor(e.entityType)) + ' ' + (e.entityId ? refHtml(e.entityId, shortId(e.entityId) + '…') : '') +
             '</td><td>' + statusChip(e.outcome) + '</td><td>' + esc(e.details || '') + '</td></tr>';
         }).join(''));
     }).catch(function (err) { showError(err.message); });
@@ -1498,15 +1851,18 @@
     if (!box) return;
     api('/platform/tenants').then(function (list) {
       if (!list.length) { box.innerHTML = emptyState('No tenants', ''); return; }
-      box.innerHTML = tableHtml(['Tenant', 'Slug', 'Status', 'Threshold', 'Actions'],
+      var canManageTenants = hasPerm('platform.tenants.manage');
+      var tenantHeaders = ['Tenant', 'Slug', 'Status', 'Threshold'];
+      if (canManageTenants) tenantHeaders.push('Actions');
+      box.innerHTML = '<p class="list-meta">Showing all ' + list.length + ' tenants.</p>' + tableHtml(tenantHeaders,
         list.map(function (t) {
           var toggle = '';
           if (hasPerm('platform.tenants.manage')) {
             toggle = '<button class="btn btn-ghost btn-sm" type="button" data-platform-status="' + t.id +
-              '" data-status="' + t.status + '">' + (t.status === 'ACTIVE' ? 'Suspend' : 'Activate') + '</button>';
+              '" data-status="' + t.status + '" data-name="' + esc(t.name) + '">' + (t.status === 'ACTIVE' ? 'Suspend' : 'Activate') + '</button>';
           }
           return '<tr><td>' + esc(t.name) + '</td><td class="mono">' + esc(t.slug) + '</td><td>' + statusChip(t.status) +
-            '</td><td class="num">' + rupees(t.refundApprovalThresholdPaise) + '</td><td>' + (toggle || '—') + '</td></tr>';
+            '</td><td class="num">' + rupees(t.refundApprovalThresholdPaise) + '</td>' + (canManageTenants ? '<td>' + toggle + '</td>' : '') + '</tr>';
         }).join(''));
     }).catch(function (err) { showError(err.message); });
   }
@@ -1516,7 +1872,7 @@
     if (!box) return;
     api('/platform/health').then(function (h) {
       box.innerHTML = '<dl class="kv">' + Object.keys(h).map(function (k) {
-        return '<dt>' + esc(k) + '</dt><dd>' + esc(typeof h[k] === 'object' ? JSON.stringify(h[k]) : String(h[k])) + '</dd>';
+        return '<dt>' + esc(labelFor(k.replace(/([A-Z])/g, '_$1').toUpperCase())) + '</dt><dd>' + esc(typeof h[k] === 'object' ? JSON.stringify(h[k]) : labelFor(String(h[k]))) + '</dd>';
       }).join('') + '</dl>';
     }).catch(function (err) { showError(err.message); });
   }
@@ -1527,10 +1883,11 @@
     api('/platform/audit?page=0&size=20').then(function (page) {
       var list = page.content || [];
       if (!list.length) { box.innerHTML = emptyState('No platform audit events', ''); return; }
-      box.innerHTML = tableHtml(['When', 'Actor', 'Action', 'Outcome', 'Details'],
+      box.innerHTML = '<p class="list-meta">Showing the latest ' + list.length + ' platform audit events.</p>' +
+        tableHtml(['When', 'Actor', 'Action', 'Outcome', 'Details'],
         list.map(function (e) {
-          return '<tr><td class="mono">' + esc(e.createdAt || '') + '</td><td>' + esc(e.actor || '') +
-            '</td><td>' + esc(e.action) + '</td><td>' + statusChip(e.outcome) + '</td><td>' + esc(e.details || '') + '</td></tr>';
+          return '<tr><td>' + esc(fmtDateTime(e.createdAt)) + '</td><td>' + esc(e.actor || '') +
+            '</td><td>' + esc(labelFor(e.action)) + '</td><td>' + statusChip(e.outcome) + '</td><td>' + esc(e.details || '') + '</td></tr>';
         }).join(''));
     }).catch(function (err) { showError(err.message); });
   }
@@ -1542,10 +1899,15 @@
     if (merchantForm) merchantForm.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!hasPerm('merchants.create')) { showError('Your role cannot create merchants.'); return; }
-      var code = document.getElementById('m-code').value.trim();
-      var name = document.getElementById('m-name').value.trim();
-      var email = document.getElementById('m-email').value.trim();
-      if (!code || !name) { showError('Merchant code and name are required.'); return; }
+      var codeInput = document.getElementById('m-code');
+      var nameInput = document.getElementById('m-name');
+      var emailInput = document.getElementById('m-email');
+      var code = codeInput.value.trim();
+      var name = nameInput.value.trim();
+      var email = emailInput.value.trim();
+      if (!code) { fieldError(codeInput, 'Enter a merchant code.'); return; }
+      if (!name) { fieldError(nameInput, 'Enter the merchant name.'); return; }
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { fieldError(emailInput, 'Enter a valid email address, or leave it blank.'); return; }
       var btn = document.getElementById('m-submit');
       setBusy(btn, true, 'Creating…');
       api('/merchants', { method: 'POST', json: { merchantCode: code, name: name, email: email || null } })
@@ -1554,7 +1916,7 @@
           return fetchMerchants().then(function () {
             fillMerchantSelects();
             renderMerchantList();
-            showNote('Merchant ' + m.name + ' created.');
+            showNote('Merchant ' + m.name + ' created.', document.getElementById('merchant-list'));
             e.target.reset();
           });
         })
@@ -1566,14 +1928,16 @@
     if (merchantListEl) merchantListEl.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-ledger]');
       if (!btn) return;
-      loadLedger(btn.dataset.ledger, document.getElementById('merchant-ledger-view'));
+      var view = document.getElementById('merchant-ledger-view');
+      loadLedger(btn.dataset.ledger, view);
+      view.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
 
     var pickerForm = document.getElementById('merchant-picker-form');
     if (pickerForm) pickerForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var id = document.getElementById('picker-merchant').value;
-      if (!id) { showError('Pick a merchant first.'); return; }
+      if (!id) { fieldError(document.getElementById('picker-merchant'), 'Pick a merchant first.'); return; }
       viewedMerchantId = id;
       updateMerchantBanner();
       showSection('overview');
@@ -1582,7 +1946,7 @@
     function updateMerchantBanner() {
       var banner = document.getElementById('role-banner');
       if (!banner || !isMerchantViewer()) return;
-      banner.innerHTML = 'Merchant Portal — showing data for <strong>' + esc(merchantName(viewedMerchantId)) +
+      banner.innerHTML = 'Merchant portal, showing data for <strong>' + esc(merchantName(viewedMerchantId)) +
         '</strong>. <button type="button" class="btn btn-ghost btn-sm" id="switch-merchant">Switch merchant</button>';
       banner.hidden = false;
     }
@@ -1601,10 +1965,15 @@
     if (paymentForm) paymentForm.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!hasPerm('payments.create')) { showError('Your role cannot create payments.'); return; }
-      var merchantId = document.getElementById('p-merchant').value;
-      var ref = document.getElementById('p-ref').value.trim();
-      var amount = document.getElementById('p-amount').value;
-      if (!merchantId || !ref || !amount) { showError('Pick a merchant, a reference and an amount.'); return; }
+      var merchantInput = document.getElementById('p-merchant');
+      var refInput = document.getElementById('p-ref');
+      var amountInput = document.getElementById('p-amount');
+      var merchantId = merchantInput.value;
+      var ref = refInput.value.trim();
+      var amount = amountInput.value;
+      if (!merchantId) { fieldError(merchantInput, 'Pick a merchant.'); return; }
+      if (!ref) { fieldError(refInput, 'Enter a payment reference.'); return; }
+      if (!amount || Number(amount) <= 0) { fieldError(amountInput, 'Enter an amount above zero.'); return; }
       var btn = document.getElementById('p-submit');
       setBusy(btn, true, 'Creating…');
       api('/payments', {
@@ -1612,7 +1981,7 @@
         idempotencyKey: randomKey('pay'),
         json: { merchantId: merchantId, merchantReference: ref, amountPaise: toPaise(amount), currency: 'INR' }
       }).then(function (p) {
-        showNote('Payment ' + p.merchantReference + ' created. Authorize it from the list below.');
+        showNote('Payment ' + p.merchantReference + ' created. Authorize it from the list below.', document.getElementById('payment-list'));
         e.target.reset();
         loadPayments();
       }).catch(function (err) { showError(err.message); })
@@ -1633,79 +2002,141 @@
       if (act === 'authorize') {
         setBusy(btn, true, 'Authorizing…');
         api('/payments/' + id + '/authorize', { method: 'POST', json: {} })
-          .then(function () { showNote('Payment authorized.'); loadPayments(); })
+          .then(function () { showNote('Payment authorized.', document.getElementById('payment-list')); loadPayments(); })
           .catch(function (err) { showError(err.message); })
           .finally(function () { setBusy(btn, false); });
       } else if (act === 'void') {
-        if (!confirm('Void this payment? It cannot be captured after this.')) return;
-        setBusy(btn, true, 'Voiding…');
-        api('/payments/' + id + '/void', { method: 'POST', json: {} })
-          .then(function () { showNote('Payment voided.'); loadPayments(); })
-          .catch(function (err) { showError(err.message); })
-          .finally(function () { setBusy(btn, false); });
+        openConfirm({
+          title: 'Void this payment?',
+          body: 'Payment ' + (btn.dataset.ref || '') + ' will be voided and cannot be captured after this. No ledger entry has posted yet.',
+          confirmLabel: 'Void payment', danger: true
+        }).then(function (choice) {
+          if (!choice) return;
+          setBusy(btn, true, 'Voiding…');
+          api('/payments/' + id + '/void', { method: 'POST', json: {} })
+            .then(function () { showNote('Payment voided.', document.getElementById('payment-list')); loadPayments(); })
+            .catch(function (err) { showError(err.message); })
+            .finally(function () { setBusy(btn, false); });
+        });
       } else if (act === 'capture') {
         var full = Number(btn.dataset.amount);
-        var input = prompt('Capture amount in rupees (full amount is ' + (full / 100) + '):', String(full / 100));
-        if (input === null) return;
-        var paise = toPaise(input);
-        if (!paise || paise <= 0 || paise > full) { showError('Enter an amount between 0 and the full amount.'); return; }
-        setBusy(btn, true, 'Capturing…');
-        api('/payments/' + id + '/capture', {
-          method: 'POST',
-          idempotencyKey: 'capture-' + id,
-          json: { amountPaise: paise }
-        }).then(function (p) {
-          showNote('Captured ' + rupees(p.capturedPaise) + '. Fee ' + rupees(p.feePaise) + ', net payable ' + rupees(p.netPayablePaise) + '.');
-          loadPayments();
-        }).catch(function (err) { showError(err.message); })
-          .finally(function () { setBusy(btn, false); });
+        openConfirm({
+          title: 'Capture payment ' + (btn.dataset.ref || ''),
+          body: 'Capturing posts a balanced journal entry at once. The fee is 2% of the captured amount, rounded half up to the paise.',
+          confirmLabel: 'Capture',
+          input: { label: 'Capture amount in rupees, full amount is ' + rupees(full), type: 'number', value: String(full / 100), min: '0.01', step: '0.01', required: true, requiredMessage: 'Enter a capture amount.' },
+          previewFor: function (value) {
+            var paise = toPaise(value);
+            if (!paise || paise <= 0) return '<p class="caption-2 muted">Enter an amount to see the fee and net payable.</p>';
+            var fee = feeForPaise(paise);
+            return '<dl class="kv"><dt>Capture</dt><dd>' + rupees(paise) + '</dd><dt>Fee at 2%</dt><dd>' + rupees(fee) + '</dd><dt>Net payable</dt><dd>' + rupees(paise - fee) + '</dd></dl>';
+          },
+          validate: function (value) {
+            var paise = toPaise(value);
+            if (!paise || paise <= 0 || paise > full) return 'Enter an amount above zero and no more than ' + rupees(full) + '.';
+            return '';
+          }
+        }).then(function (choice) {
+          if (!choice) return;
+          var paise = toPaise(choice.value);
+          setBusy(btn, true, 'Capturing…');
+          api('/payments/' + id + '/capture', {
+            method: 'POST',
+            idempotencyKey: 'capture-' + id,
+            json: { amountPaise: paise }
+          }).then(function (p) {
+            showNote('Captured ' + rupees(p.capturedPaise) + '. Fee ' + rupees(p.feePaise) + ', net payable ' + rupees(p.netPayablePaise) + '.', document.getElementById('payment-list'));
+            loadPayments();
+          }).catch(function (err) { showError(err.message); })
+            .finally(function () { setBusy(btn, false); });
+        });
       } else if (act === 'refund') {
         var max = Number(btn.dataset.amount);
-        var amount = prompt('Refund amount in rupees (refundable is ' + (max / 100) + '):', String(max / 100));
-        if (amount === null) return;
-        var refundPaise = toPaise(amount);
-        if (!refundPaise || refundPaise <= 0 || refundPaise > max) { showError('Enter an amount between 0 and the refundable amount.'); return; }
-        setBusy(btn, true, 'Refunding…');
-        api('/payments/' + id + '/refund', {
-          method: 'POST',
-          idempotencyKey: 'refund-' + id + '-' + refundPaise,
-          json: { amountPaise: refundPaise }
-        }).then(function (p) {
-          showNote('Refunded ' + rupees(p.refundedPaise) + ' in total on this payment.');
-          loadPayments();
-        }).catch(function (err) {
-          // 202: the refund is above the approval threshold and waits for
-          // a second manager. That is a normal outcome, not an error.
-          if (err.status === 202) { showNote(err.message); loadPayments(); }
-          else { showError(err.message); }
-        }).finally(function () { setBusy(btn, false); });
+        openConfirm({
+          title: 'Refund payment ' + (btn.dataset.ref || ''),
+          body: 'Refunding posts a reversing entry. The 2% fee on the refunded part is returned, so merchant payable falls by the net amount. Refunds above the tenant threshold wait for a second manager.',
+          confirmLabel: 'Refund',
+          input: { label: 'Refund amount in rupees, refundable is ' + rupees(max), type: 'number', value: String(max / 100), min: '0.01', step: '0.01', required: true, requiredMessage: 'Enter a refund amount.' },
+          previewFor: function (value) {
+            var paise = toPaise(value);
+            if (!paise || paise <= 0) return '<p class="caption-2 muted">Enter an amount to see the fee returned and the net reduction.</p>';
+            var fee = feeForPaise(paise);
+            return '<dl class="kv"><dt>Refund</dt><dd>' + rupees(paise) + '</dd><dt>Fee returned at 2%</dt><dd>' + rupees(fee) + '</dd><dt>Payable reduction</dt><dd>' + rupees(paise - fee) + '</dd></dl>';
+          },
+          validate: function (value) {
+            var paise = toPaise(value);
+            if (!paise || paise <= 0 || paise > max) return 'Enter an amount above zero and no more than ' + rupees(max) + '.';
+            return '';
+          }
+        }).then(function (choice) {
+          if (!choice) return;
+          var refundPaise = toPaise(choice.value);
+          setBusy(btn, true, 'Refunding…');
+          api('/payments/' + id + '/refund', {
+            method: 'POST',
+            idempotencyKey: 'refund-' + id + '-' + refundPaise,
+            json: { amountPaise: refundPaise }
+          }).then(function (p) {
+            showNote('Refunded ' + rupees(p.refundedPaise) + ' in total on this payment.', document.getElementById('payment-list'));
+            loadPayments();
+          }).catch(function (err) {
+            if (err.status === 202) { showNote(err.message, document.getElementById('payment-list')); loadPayments(); }
+            else { showError(err.message); }
+          }).finally(function () { setBusy(btn, false); });
+        });
       }
     });
 
     var ledgerLoad = document.getElementById('ledger-load');
     if (ledgerLoad) ledgerLoad.addEventListener('click', function () {
-      var id = document.getElementById('ledger-merchant').value;
-      if (!id) { showError('Pick a merchant first.'); return; }
-      loadLedger(id, document.getElementById('ledger-view'));
+      var select = document.getElementById('ledger-merchant');
+      if (!select.value) { fieldError(select, 'Pick a merchant first.'); return; }
+      loadLedger(select.value, document.getElementById('ledger-view'));
     });
 
     var settlementForm = document.getElementById('settlement-form');
     if (settlementForm) settlementForm.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!hasPerm('settlements.create')) { showError('Your role cannot build settlements.'); return; }
-      var merchantId = document.getElementById('s-merchant').value;
-      var start = document.getElementById('s-start').value;
-      var end = document.getElementById('s-end').value;
-      if (!merchantId || !start || !end) { showError('Pick a merchant and a period.'); return; }
+      var merchantInput = document.getElementById('s-merchant');
+      var startInput = document.getElementById('s-start');
+      var endInput = document.getElementById('s-end');
+      var merchantId = merchantInput.value;
+      var start = startInput.value;
+      var end = endInput.value;
+      if (!merchantId) { fieldError(merchantInput, 'Pick a merchant.'); return; }
+      if (!start) { fieldError(startInput, 'Pick a period start date.'); return; }
+      if (!end) { fieldError(endInput, 'Pick a period end date.'); return; }
+      if (end < start) { fieldError(endInput, 'Period end must be on or after period start.'); return; }
       var btn = document.getElementById('s-submit');
-      setBusy(btn, true, 'Building…');
-      api('/settlements', {
+      setBusy(btn, true, 'Checking…');
+      api('/settlements/preview', {
         method: 'POST',
-        idempotencyKey: 'settle-' + merchantId + '-' + start + '-' + end,
         json: { merchantId: merchantId, periodStart: start, periodEnd: end }
-      }).then(function (s) {
-        renderSettlement(s);
-        showNote('Settlement ' + s.batchRef + ' completed. Net payable ' + rupees(s.netPayablePaise) + '.');
+      }).then(function (preview) {
+        setBusy(btn, false);
+        return openConfirm({
+          title: 'Build this settlement?',
+          body: 'For ' + merchantName(merchantId) + ', ' + fmtDate(start) + ' to ' + fmtDate(end) + '. Building completes the settlement in the same step and marks its payments settled.',
+          confirmLabel: 'Build settlement',
+          previewHtml: '<dl class="kv"><dt>Gross</dt><dd>' + rupees(preview.grossAmountPaise) + '</dd>' +
+            '<dt>Fees at 2%</dt><dd>' + rupees(preview.feeAmountPaise) + '</dd>' +
+            '<dt>Refunds</dt><dd>' + rupees(preview.refundAmountPaise) + '</dd>' +
+            '<dt>Net payable</dt><dd>' + rupees(preview.netPayablePaise) + '</dd>' +
+            '<dt>Items</dt><dd>' + preview.itemCount + '</dd></dl>'
+        }).then(function (choice) {
+          if (!choice) return null;
+          setBusy(btn, true, 'Building…');
+          return api('/settlements', {
+            method: 'POST',
+            idempotencyKey: 'settle-' + merchantId + '-' + start + '-' + end,
+            json: { merchantId: merchantId, periodStart: start, periodEnd: end }
+          });
+        });
+      }).then(function (settlement) {
+        if (!settlement) return;
+        renderSettlement(settlement);
+        showNote('Settlement ' + settlement.batchRef + ' completed. Net payable ' + rupees(settlement.netPayablePaise) + '.', document.getElementById('settlement-view'));
       }).catch(function (err) { showError(err.message); })
         .finally(function () { setBusy(btn, false); });
     });
@@ -1713,10 +2144,14 @@
     var settlementById = document.getElementById('settlement-by-id-form');
     if (settlementById) settlementById.addEventListener('submit', function (e) {
       e.preventDefault();
-      var id = document.getElementById('s-by-id').value.trim();
-      if (!id) return;
+      var input = document.getElementById('s-by-id');
+      var id = input.value.trim();
+      if (!id) { fieldError(input, 'Paste a settlement ID or batch reference. Copy buttons in results give the full value.'); return; }
       api('/settlements/' + encodeURIComponent(id))
-        .then(renderSettlement)
+        .then(function (settlement) {
+          renderSettlement(settlement);
+          document.getElementById('settlement-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        })
         .catch(function (err) { showError(err.message); });
     });
 
@@ -1724,18 +2159,25 @@
     if (previewForm) previewForm.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!hasPerm('settlements.read')) { showError('Your role cannot preview settlements.'); return; }
-      var merchantId = document.getElementById('s-preview-merchant').value;
-      var start = document.getElementById('s-preview-start').value;
-      var end = document.getElementById('s-preview-end').value;
-      if (!merchantId || !start || !end) { showError('Pick a merchant and a period.'); return; }
+      var merchantInput = document.getElementById('s-preview-merchant');
+      var startInput = document.getElementById('s-preview-start');
+      var endInput = document.getElementById('s-preview-end');
+      var merchantId = merchantInput.value;
+      var start = startInput.value;
+      var end = endInput.value;
+      if (!merchantId) { fieldError(merchantInput, 'Pick a merchant.'); return; }
+      if (!start) { fieldError(startInput, 'Pick a period start date.'); return; }
+      if (!end) { fieldError(endInput, 'Pick a period end date.'); return; }
+      if (end < start) { fieldError(endInput, 'Period end must be on or after period start.'); return; }
       var btn = document.getElementById('s-preview-submit');
       setBusy(btn, true, 'Previewing…');
       api('/settlements/preview', {
         method: 'POST',
         json: { merchantId: merchantId, periodStart: start, periodEnd: end }
       }).then(function (p) {
+        carryPreviewToBuild(p);
         renderPreview(p);
-        showNote('Preview ready: ' + p.itemCount + ' item(s), net payable ' + rupees(p.netPayablePaise) + '. Nothing was created.');
+        showNote('Preview ready: ' + p.itemCount + ' items, net payable ' + rupees(p.netPayablePaise) + '. Nothing was created. Inputs carried into the build form.', document.getElementById('preview-view'));
       }).catch(function (err) { showError(err.message); })
         .finally(function () { setBusy(btn, false); });
     });
@@ -1744,8 +2186,9 @@
     if (importForm) importForm.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!hasPerm('reconciliation.import')) { showError('Your role cannot import statements.'); return; }
-      var file = document.getElementById('import-file').files[0];
-      if (!file) { showError('Choose a CSV file first.'); return; }
+      var fileInput = document.getElementById('import-file');
+      var file = fileInput.files[0];
+      if (!file) { fieldError(fileInput, 'Choose a CSV file first.'); return; }
       var btn = document.getElementById('import-submit');
       setBusy(btn, true, 'Importing…');
       var form = new FormData();
@@ -1755,7 +2198,8 @@
           renderImport(imp);
           showNote(imp.replayed
             ? 'This file was imported before. Replayed with no duplicates.'
-            : 'Imported ' + imp.totalRows + ' rows: ' + imp.matchedCount + ' matched, ' + imp.exceptionCount + ' exceptions.');
+            : 'Imported ' + imp.totalRows + ' rows: ' + imp.matchedCount + ' matched, ' + imp.exceptionCount + ' exceptions.',
+            document.getElementById('import-view'));
         })
         .catch(function (err) { showError(err.message); })
         .finally(function () { setBusy(btn, false); });
@@ -1764,10 +2208,14 @@
     var importById = document.getElementById('import-by-id-form');
     if (importById) importById.addEventListener('submit', function (e) {
       e.preventDefault();
-      var id = document.getElementById('import-by-id').value.trim();
-      if (!id) return;
+      var input = document.getElementById('import-by-id');
+      var id = input.value.trim();
+      if (!id) { fieldError(input, 'Paste an import ID. Copy buttons in results give the full value.'); return; }
       api('/reconciliation/imports/' + encodeURIComponent(id))
-        .then(renderImport)
+        .then(function (imp) {
+          renderImport(imp);
+          document.getElementById('import-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        })
         .catch(function (err) { showError(err.message); });
     });
 
@@ -1792,18 +2240,24 @@
     if (exceptionList) exceptionList.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-resolve]');
       if (!btn) return;
-      var notes = prompt('Resolution notes (required):');
-      if (notes === null || !notes.trim()) { showError('Notes are required to resolve an exception.'); return; }
-      setBusy(btn, true, 'Resolving…');
-      api('/reconciliation/exceptions/' + btn.dataset.resolve + '/resolve', {
-        method: 'POST',
-        json: { resolutionNotes: notes.trim(), assignedTo: me.username }
-      }).then(function () {
-        showNote('Exception resolved.');
-        loadExceptions();
-        refreshExceptionBadge();
-      }).catch(function (err) { showError(err.message); })
-        .finally(function () { setBusy(btn, false); });
+      openConfirm({
+        title: 'Resolve this exception?',
+        body: (btn.dataset.desc || 'This exception') + ' Resolving records your notes in the resolution trail and closes the exception.',
+        confirmLabel: 'Resolve exception',
+        input: { label: 'Resolution notes, required', type: 'text', placeholder: 'What you checked and what you decided', required: true, requiredMessage: 'Notes are required to resolve an exception.' }
+      }).then(function (choice) {
+        if (!choice) return;
+        setBusy(btn, true, 'Resolving…');
+        api('/reconciliation/exceptions/' + btn.dataset.resolve + '/resolve', {
+          method: 'POST',
+          json: { resolutionNotes: choice.value, assignedTo: me.username }
+        }).then(function () {
+          showNote('Exception resolved.', document.getElementById('exception-list'));
+          loadExceptions();
+          refreshExceptionBadge();
+        }).catch(function (err) { showError(err.message); })
+          .finally(function () { setBusy(btn, false); });
+      });
     });
 
     /* ---- approvals ---- */
@@ -1813,32 +2267,49 @@
       var rejectBtn = e.target.closest('[data-refund-reject],[data-adj-reject]');
       var btn = approveBtn || rejectBtn;
       if (!btn) return;
-      var reason = prompt('Reason (required):');
-      if (reason === null || !reason.trim()) { showError('A reason is required.'); return; }
       var isRefund = !!btn.dataset.refundApprove || !!btn.dataset.refundReject;
       var id = btn.dataset.refundApprove || btn.dataset.refundReject || btn.dataset.adjApprove || btn.dataset.adjReject;
-      var path = isRefund
-        ? '/refunds/approvals/' + id + (approveBtn ? '/approve' : '/reject')
-        : '/adjustments/' + id + (approveBtn ? '/approve' : '/reject');
-      setBusy(btn, true, 'Working…');
-      api(path, { method: 'POST', json: { reason: reason.trim() } })
-        .then(function () {
-          showNote(approveBtn ? 'Approved.' : 'Rejected.');
-          loadApprovals();
-        })
-        .catch(function (err) { showError(err.message); })
-        .finally(function () { setBusy(btn, false); });
+      var amount = btn.dataset.amount ? rupees(Number(btn.dataset.amount)) : '';
+      var verb = approveBtn ? 'Approve' : 'Reject';
+      var noun = isRefund ? 'refund' : 'adjustment';
+      openConfirm({
+        title: verb + ' this ' + noun + '?',
+        body: (approveBtn
+          ? 'Approving executes the ' + noun + (amount ? ' of ' + amount : '') + ' and posts its journal entry. Maker checker means the requester cannot do this step.'
+          : 'Rejecting closes the ' + noun + (amount ? ' of ' + amount : '') + ' without posting anything.'),
+        confirmLabel: verb + ' ' + noun,
+        danger: !approveBtn,
+        input: { label: 'Reason, required and recorded', type: 'text', placeholder: 'Why this decision is correct', required: true, requiredMessage: 'A reason is required.' }
+      }).then(function (choice) {
+        if (!choice) return;
+        var path = isRefund
+          ? '/refunds/approvals/' + id + (approveBtn ? '/approve' : '/reject')
+          : '/adjustments/' + id + (approveBtn ? '/approve' : '/reject');
+        setBusy(btn, true, 'Working…');
+        api(path, { method: 'POST', json: { reason: choice.value } })
+          .then(function () {
+            showNote(approveBtn ? 'Approved.' : 'Rejected.', document.getElementById('section-approvals'));
+            loadApprovals();
+          })
+          .catch(function (err) { showError(err.message); })
+          .finally(function () { setBusy(btn, false); });
+      });
     });
 
     var adjForm = document.getElementById('adjustment-form');
     if (adjForm) adjForm.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!hasPerm('adjustments.propose')) { showError('Your role cannot propose adjustments.'); return; }
-      var merchantId = document.getElementById('adj-merchant').value;
-      var amount = document.getElementById('adj-amount').value;
+      var merchantInput = document.getElementById('adj-merchant');
+      var amountInput = document.getElementById('adj-amount');
+      var reasonInput = document.getElementById('adj-reason');
+      var merchantId = merchantInput.value;
+      var amount = amountInput.value;
       var direction = document.getElementById('adj-direction').value;
-      var reason = document.getElementById('adj-reason').value.trim();
-      if (!merchantId || !amount || !reason) { showError('Merchant, amount and reason are required.'); return; }
+      var reason = reasonInput.value.trim();
+      if (!merchantId) { fieldError(merchantInput, 'Pick a merchant.'); return; }
+      if (!amount || Number(amount) <= 0) { fieldError(amountInput, 'Enter an amount above zero.'); return; }
+      if (!reason) { fieldError(reasonInput, 'Give a reason. A second manager reads it before approving.'); return; }
       var btn = document.getElementById('adj-submit');
       setBusy(btn, true, 'Proposing…');
       api('/adjustments', {
@@ -1856,11 +2327,13 @@
     var inviteForm = document.getElementById('invite-form');
     if (inviteForm) inviteForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      var email = document.getElementById('invite-email').value.trim();
+      var emailInput = document.getElementById('invite-email');
+      var email = emailInput.value.trim();
       var role = document.getElementById('invite-role').value;
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { fieldError(emailInput, 'Enter a valid email address.'); return; }
       var merchantIds = Array.from(document.querySelectorAll('#invite-merchants input:checked'))
         .map(function (cb) { return cb.value; });
-      if (!email || !role) { showError('Email and role are required.'); return; }
+      if (!role) { showError('Pick a role.'); return; }
       var btn = document.getElementById('invite-submit');
       setBusy(btn, true, 'Inviting…');
       api('/tenants/' + me.currentTenantId + '/invitations', {
@@ -1871,7 +2344,7 @@
         if (created.acceptUrl) {
           var box = document.getElementById('invite-accept-url');
           if (box) {
-            box.innerHTML = 'Accept link (demo only — normally emailed): <a href="' + esc(created.acceptUrl) + '">' + esc(created.acceptUrl) + '</a>';
+            box.innerHTML = 'Accept link, demo only and normally emailed: <a href="' + esc(created.acceptUrl) + '">' + esc(created.acceptUrl) + '</a>';
             box.hidden = false;
           }
         }
@@ -1886,35 +2359,62 @@
       memberList.addEventListener('change', function (e) {
         var sel = e.target.closest('.member-role');
         if (!sel) return;
-        api('/tenants/' + me.currentTenantId + '/members/' + sel.dataset.membership, {
-          method: 'PATCH',
-          json: { role: sel.value }
-        }).then(function () {
-          showNote('Role updated.');
-          loadMembers(me.currentTenantId);
-        }).catch(function (err) { showError(err.message); loadMembers(me.currentTenantId); });
+        var nextRole = sel.value;
+        var currentRoleValue = sel.dataset.current;
+        if (nextRole === currentRoleValue) return;
+        openConfirm({
+          title: 'Change role for ' + (sel.dataset.user || 'this member') + '?',
+          body: 'Their role changes from ' + labelFor(currentRoleValue) + ' to ' + labelFor(nextRole) + '. What they can see and do changes at once.',
+          confirmLabel: 'Change role'
+        }).then(function (choice) {
+          if (!choice) { loadMembers(me.currentTenantId); return; }
+          api('/tenants/' + me.currentTenantId + '/members/' + sel.dataset.membership, {
+            method: 'PATCH',
+            json: { role: nextRole }
+          }).then(function () {
+            showNote('Role updated to ' + labelFor(nextRole) + '.', document.getElementById('member-list'));
+            loadMembers(me.currentTenantId);
+          }).catch(function (err) { showError(err.message); loadMembers(me.currentTenantId); });
+        });
       });
       memberList.addEventListener('click', function (e) {
         var disableBtn = e.target.closest('[data-member-disable]');
         var revokeBtn = e.target.closest('[data-member-revoke]');
         if (disableBtn) {
           var next = disableBtn.dataset.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
-          api('/tenants/' + me.currentTenantId + '/members/' + disableBtn.dataset.memberDisable, {
-            method: 'PATCH',
-            json: { status: next }
-          }).then(function () {
-            showNote(next === 'DISABLED' ? 'Member disabled. Their sessions were revoked.' : 'Member enabled.');
-            loadMembers(me.currentTenantId);
-          }).catch(function (err) { showError(err.message); });
+          var disabling = next === 'DISABLED';
+          openConfirm({
+            title: (disabling ? 'Disable ' : 'Enable ') + (disableBtn.dataset.user || 'this member') + '?',
+            body: disabling
+              ? 'They lose access to this workspace and their sessions are revoked. Their records stay for audit.'
+              : 'They regain access to this workspace with their existing role.',
+            confirmLabel: disabling ? 'Disable member' : 'Enable member',
+            danger: disabling
+          }).then(function (choice) {
+            if (!choice) return;
+            api('/tenants/' + me.currentTenantId + '/members/' + disableBtn.dataset.memberDisable, {
+              method: 'PATCH',
+              json: { status: next }
+            }).then(function () {
+              showNote(disabling ? 'Member disabled. Their sessions were revoked.' : 'Member enabled.', document.getElementById('member-list'));
+              loadMembers(me.currentTenantId);
+            }).catch(function (err) { showError(err.message); });
+          });
         }
         if (revokeBtn) {
-          if (!confirm('Revoke this membership? The user loses access to this workspace.')) return;
-          api('/tenants/' + me.currentTenantId + '/members/' + revokeBtn.dataset.memberRevoke, { method: 'DELETE' })
-            .then(function () {
-              showNote('Membership revoked.');
-              loadMembers(me.currentTenantId);
-            })
-            .catch(function (err) { showError(err.message); });
+          openConfirm({
+            title: 'Revoke membership for ' + (revokeBtn.dataset.user || 'this member') + '?',
+            body: 'The user loses access to this workspace. This removes the membership, not their account or the audit history.',
+            confirmLabel: 'Revoke membership', danger: true
+          }).then(function (choice) {
+            if (!choice) return;
+            api('/tenants/' + me.currentTenantId + '/members/' + revokeBtn.dataset.memberRevoke, { method: 'DELETE' })
+              .then(function () {
+                showNote('Membership revoked.', document.getElementById('member-list'));
+                loadMembers(me.currentTenantId);
+              })
+              .catch(function (err) { showError(err.message); });
+          });
         }
       });
     }
@@ -1922,10 +2422,13 @@
     var credForm = document.getElementById('credential-form');
     if (credForm) credForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      var merchantId = document.getElementById('cred-merchant').value;
-      var name = document.getElementById('cred-name').value.trim();
+      var merchantInput = document.getElementById('cred-merchant');
+      var nameInput = document.getElementById('cred-name');
+      var merchantId = merchantInput.value;
+      var name = nameInput.value.trim();
       var scopes = document.getElementById('cred-scopes').value.trim();
-      if (!merchantId || !name) { showError('Merchant and name are required.'); return; }
+      if (!merchantId) { fieldError(merchantInput, 'Pick a merchant.'); return; }
+      if (!name) { fieldError(nameInput, 'Name the credential so it can be recognised later.'); return; }
       var btn = document.getElementById('cred-submit');
       setBusy(btn, true, 'Creating…');
       api('/tenants/' + me.currentTenantId + '/api-credentials', {
@@ -1934,7 +2437,7 @@
       }).then(function (created) {
         var box = document.getElementById('credential-secret');
         if (box) {
-          box.innerHTML = 'Secret (shown once — copy it now): <code>' + esc(created.secret) + '</code><br>Use it as the Basic-auth password with username <code>' + esc(created.credential.publicId) + '</code>.';
+          box.innerHTML = 'Secret, shown once so copy it now: <code>' + esc(created.secret) + '</code><br>Use it as the Basic auth password with username <code>' + esc(created.credential.publicId) + '</code>.';
           box.hidden = false;
         }
         showNote('API credential created for ' + created.credential.name + '.');
@@ -1948,15 +2451,25 @@
     if (credList) credList.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-cred-revoke]');
       if (!btn) return;
-      if (!confirm('Revoke this API credential? Calls using it will start failing.')) return;
-      api('/tenants/' + me.currentTenantId + '/api-credentials/' + btn.dataset.credRevoke, { method: 'DELETE' })
-        .then(function () { showNote('Credential revoked.'); loadApiCredentials(me.currentTenantId); })
-        .catch(function (err) { showError(err.message); });
+      openConfirm({
+        title: 'Revoke credential ' + (btn.dataset.name || '') + '?',
+        body: 'Calls using this credential will start failing at once. A new credential can be created, but this secret cannot be restored.',
+        confirmLabel: 'Revoke credential', danger: true
+      }).then(function (choice) {
+        if (!choice) return;
+        api('/tenants/' + me.currentTenantId + '/api-credentials/' + btn.dataset.credRevoke, { method: 'DELETE' })
+          .then(function () { showNote('Credential revoked.', document.getElementById('credential-list')); loadApiCredentials(me.currentTenantId); })
+          .catch(function (err) { showError(err.message); });
+      });
     });
 
     var tenantForm = document.getElementById('tenant-settings-form');
     if (tenantForm) tenantForm.addEventListener('submit', function (e) {
       e.preventDefault();
+      var nameInput = document.getElementById('tenant-name');
+      var emailInput = document.getElementById('tenant-email');
+      if (!nameInput.value.trim()) { fieldError(nameInput, 'Enter the workspace name.'); return; }
+      if (emailInput.value.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailInput.value.trim())) { fieldError(emailInput, 'Enter a valid email address, or leave it blank.'); return; }
       var btn = document.getElementById('tenant-save');
       setBusy(btn, true, 'Saving…');
       api('/tenants/' + me.currentTenantId, {
@@ -1977,13 +2490,24 @@
       var btn = e.target.closest('[data-platform-status]');
       if (!btn) return;
       var next = btn.dataset.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
-      api('/platform/tenants/' + btn.dataset.platformStatus + '/status', {
-        method: 'PATCH',
-        json: { status: next }
-      }).then(function () {
-        showNote('Tenant ' + next.toLowerCase() + '.');
-        loadPlatformTenants();
-      }).catch(function (err) { showError(err.message); });
+      var suspending = next === 'SUSPENDED';
+      openConfirm({
+        title: (suspending ? 'Suspend tenant ' : 'Activate tenant ') + (btn.dataset.name || '') + '?',
+        body: suspending
+          ? 'The tenant workspace is suspended. Its members cannot work in it until it is activated again. Financial records are kept.'
+          : 'The tenant workspace becomes active again and its members can work in it.',
+        confirmLabel: suspending ? 'Suspend tenant' : 'Activate tenant',
+        danger: suspending
+      }).then(function (choice) {
+        if (!choice) return;
+        api('/platform/tenants/' + btn.dataset.platformStatus + '/status', {
+          method: 'PATCH',
+          json: { status: next }
+        }).then(function () {
+          showNote('Tenant ' + labelFor(next).toLowerCase() + '.', document.getElementById('platform-tenant-list'));
+          loadPlatformTenants();
+        }).catch(function (err) { showError(err.message); });
+      });
     });
   }
 

@@ -3,47 +3,74 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Console — LedgerFlow</title>
+<title>Console · LedgerFlow</title>
 <meta name="description" content="LedgerFlow console: merchants, payments, ledger, settlements, reconciliation and exceptions.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f6b4f'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' fill='white' text-anchor='middle'%3EL%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#FAF9F6">
+<script>(function(){try{var t=localStorage.getItem('ledgerflow-theme');if(t!=='dark'&&t!=='light'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='dark'?'#131209':'#FAF9F6');}catch(e){}})();</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%230F6B4F'/%3E%3Crect x='10' y='8' width='7' height='18' rx='2' fill='white'/%3E%3Crect x='23' y='8' width='7' height='18' rx='2' fill='%23E3F2EC'/%3E%3Crect x='10' y='29' width='20' height='2' fill='%23E3B341'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/styles.css">
 </head>
-<body>
+<body class="booting">
 <a class="skip-link" href="#main">Skip to content</a>
 
-<div id="app">
+<div id="app" class="console-shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="/">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="8" fill="#0F6B4F"/><rect x="10" y="8" width="7" height="18" rx="2" fill="#FFFFFF"/><rect x="23" y="8" width="7" height="18" rx="2" fill="#E3F2EC"/><rect x="10" y="29" width="20" height="2" fill="#E3B341"/></svg>
+      <span><span class="brand-name">LedgerFlow</span><span class="brand-sub">Settlement and reconciliation</span></span>
+    </a>
+    <nav aria-label="Sections" id="tabs"></nav>
+    <div class="sidebar-foot">
+      <p class="caption-2 muted">Simulated money. Fee fixed at 2%. Entries balance or they do not post.</p>
+    </div>
+  </aside>
+  <div class="console-main">
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">L</span>
-        <div>
-          <p class="brand-name">LedgerFlow</p>
-          <p class="caption-2 muted">Settlement and reconciliation console</p>
-        </div>
+      <div class="topbar-left">
+        <button id="menu-btn" class="btn btn-secondary btn-sm menu-btn" type="button" aria-expanded="false" aria-controls="sidebar">Menu</button>
+        <a class="brand" href="/">
+          <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="8" fill="#0F6B4F"/><rect x="10" y="8" width="7" height="18" rx="2" fill="#FFFFFF"/><rect x="23" y="8" width="7" height="18" rx="2" fill="#E3F2EC"/><rect x="10" y="29" width="20" height="2" fill="#E3B341"/></svg>
+          <span class="brand-name">LedgerFlow</span>
+        </a>
       </div>
       <div class="topbar-right">
         <label class="caption-2 muted" for="workspace-select" id="workspace-label" hidden>Workspace</label>
         <select id="workspace-select" hidden></select>
         <span id="role-badge" class="chip chip-green" hidden></span>
-        <span id="whoami" class="caption-2 muted"></span>
+        <span id="whoami" class="caption-2 muted whoami"></span>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">Dark mode</button>
         <button id="logout-btn" class="btn btn-ghost" type="button">Sign out</button>
       </div>
     </div>
-    <nav class="tabs" aria-label="Sections" id="tabs"></nav>
   </header>
 
   <main id="main" class="page">
     <p id="role-banner" class="note-box" role="status" hidden></p>
     <p id="global-error" class="error-box" role="alert" hidden></p>
     <p id="global-note" class="note-box" role="status" hidden></p>
+    <div id="boot-skeleton" aria-label="Loading your workspace">
+      <div id="boot-waking" class="waking" role="status" hidden>
+        <p class="title-2">Waking the server</p>
+        <p class="body-3">The application and its database sleep when idle. Waking them usually takes 20 to 60 seconds. Your workspace will open as soon as they answer.</p>
+        <p class="caption-2">Waiting <span class="mono" id="boot-waking-seconds">0</span> seconds</p>
+      </div>
+      <div class="skeleton" aria-hidden="true">
+        <div class="skeleton-bar short"></div>
+        <div class="skeleton-grid"><div class="skeleton-bar"></div><div class="skeleton-bar"></div><div class="skeleton-bar"></div><div class="skeleton-bar"></div></div>
+        <div class="skeleton-bar"></div>
+        <div class="ruled"><div></div><div></div><div></div><div></div></div>
+      </div>
+      <p class="caption-2 muted space-top">Loading your workspace…</p>
+    </div>
 
     <!-- Overview -->
     <section id="section-overview" class="panel-section">
       <div class="section-head">
-        <h2 class="heading-5" id="overview-title">Overview</h2>
+        <h2 class="heading-5" id="overview-title" tabindex="-1">Overview</h2>
         <button class="btn btn-ghost" type="button" data-refresh="overview">Refresh</button>
       </div>
       <div id="merchant-picker" class="card space-bottom" hidden>
@@ -55,15 +82,16 @@
           <button class="btn btn-primary" type="submit">Open merchant dashboard</button>
         </form>
       </div>
+      <div id="overview-queue"></div>
       <div id="overview-cards" class="stat-grid"></div>
-      <h3 class="title-2 section-sub" id="overview-recent-title">Recent payments</h3>
+      <h3 class="title-2 section-sub" id="overview-recent-title">Latest payments</h3>
       <div id="overview-recent"></div>
     </section>
 
     <!-- Merchants -->
     <section id="section-merchants" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Merchants</h2>
+        <h2 class="heading-5" id="merchants-title" tabindex="-1">Merchants</h2>
       </div>
       <div class="grid-2">
         <div class="card write-only">
@@ -77,7 +105,7 @@
               <input id="m-email" type="email" placeholder="ops@acme.example"></label>
             <button class="btn btn-primary" type="submit" id="m-submit">Create merchant</button>
           </form>
-          <p class="caption-2 muted space-top">The backend charges a fixed 2 percent fee on every capture, whatever is entered elsewhere.</p>
+          <p class="caption-2 muted space-top">The backend charges a fixed 2% fee on every capture, whatever is entered elsewhere.</p>
         </div>
       </div>
       <h3 class="title-2 section-sub">Merchants</h3>
@@ -88,7 +116,7 @@
     <!-- Payments -->
     <section id="section-payments" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5" id="payments-title">Payments</h2>
+        <h2 class="heading-5" id="payments-title" tabindex="-1">Payments</h2>
         <button class="btn btn-ghost" type="button" data-refresh="payments">Refresh</button>
       </div>
       <div class="card space-bottom write-only">
@@ -109,8 +137,8 @@
         <label class="field field-inline"><span class="field-label">Status</span>
           <select id="p-filter-status">
             <option value="">All statuses</option>
-            <option>CREATED</option><option>AUTHORIZED</option><option>CAPTURED</option>
-            <option>PARTIALLY_REFUNDED</option><option>REFUNDED</option><option>VOIDED</option><option>FAILED</option>
+            <option value="CREATED">Created</option><option value="AUTHORIZED">Authorized</option><option value="CAPTURED">Captured</option>
+            <option value="PARTIALLY_REFUNDED">Partially refunded</option><option value="REFUNDED">Refunded</option><option value="VOIDED">Voided</option><option value="FAILED">Failed</option>
           </select></label>
         <label class="field field-inline" id="p-filter-merchant-wrap"><span class="field-label">Merchant</span>
           <select id="p-filter-merchant"><option value="">All merchants</option></select></label>
@@ -121,7 +149,7 @@
     <!-- Ledger -->
     <section id="section-ledger" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5" id="ledger-title">Ledger</h2>
+        <h2 class="heading-5" id="ledger-title" tabindex="-1">Ledger</h2>
       </div>
       <div class="card space-bottom">
         <label class="field"><span class="field-label">Merchant</span>
@@ -134,33 +162,11 @@
     <!-- Settlements -->
     <section id="section-settlements" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Settlements</h2>
+        <h2 class="heading-5" id="settlements-title" tabindex="-1">Settlements</h2>
       </div>
-      <div class="grid-2">
-        <div class="card write-only">
-          <h3 class="title-2">Build a settlement</h3>
-          <form id="settlement-form" novalidate>
-            <label class="field"><span class="field-label">Merchant</span>
-              <select id="s-merchant" required></select></label>
-            <label class="field"><span class="field-label">Period start</span>
-              <input id="s-start" type="date" required></label>
-            <label class="field"><span class="field-label">Period end</span>
-              <input id="s-end" type="date" required></label>
-            <button class="btn btn-primary" type="submit" id="s-submit">Build settlement</button>
-          </form>
-          <p class="caption-2 muted space-top">A settlement completes in the same step. It includes captured payments in the period that are not settled yet.</p>
-        </div>
-        <div class="card">
-          <h3 class="title-2">Look up a settlement</h3>
-          <form id="settlement-by-id-form" novalidate>
-            <label class="field"><span class="field-label">Settlement ID or batch reference</span>
-              <input id="s-by-id" type="text" placeholder="UUID or STL-2026-12-01-…" required></label>
-            <button class="btn btn-secondary" type="submit">Look up</button>
-          </form>
-        </div>
-        <div class="card">
-          <h3 class="title-2">Preview a settlement</h3>
-          <p class="body-3 muted">See what a settlement would include, without creating one. A preview creates nothing and posts nothing.</p>
+      <div class="grid-2"><div class="card">
+          <h3 class="title-2">Step 1 · Preview a settlement</h3>
+          <p class="body-3 muted">See what a settlement would include, without creating one. A preview creates nothing and posts nothing. Its merchant and dates carry into the build form.</p>
           <form id="settlement-preview-form" novalidate>
             <label class="field"><span class="field-label">Merchant</span>
               <select id="s-preview-merchant" required></select></label>
@@ -171,6 +177,28 @@
             <button class="btn btn-secondary" type="submit" id="s-preview-submit">Run preview</button>
           </form>
         </div>
+        <div class="card write-only">
+          <h3 class="title-2">Step 2 · Build the settlement</h3>
+          <form id="settlement-form" novalidate>
+            <label class="field"><span class="field-label">Merchant</span>
+              <select id="s-merchant" required></select></label>
+            <label class="field"><span class="field-label">Period start</span>
+              <input id="s-start" type="date" required></label>
+            <label class="field"><span class="field-label">Period end</span>
+              <input id="s-end" type="date" required></label>
+            <button class="btn btn-primary" type="submit" id="s-submit">Review and build settlement</button>
+          </form>
+          <p class="caption-2 muted space-top">Preview inputs carry into this form. Building asks you to confirm gross, fees, net and item count first. A settlement completes in the same step and includes captured payments in the period that are not settled yet.</p>
+        </div>
+        <div class="card">
+          <h3 class="title-2">Look up a settlement by reference</h3>
+          <form id="settlement-by-id-form" novalidate>
+            <label class="field"><span class="field-label">Settlement ID or batch reference</span>
+              <input id="s-by-id" type="text" placeholder="Paste a settlement ID or batch reference" required></label>
+            <button class="btn btn-secondary" type="submit">Look up</button>
+            <p class="caption-2 muted space-top">There is no settlement list yet, so lookup needs the full reference. Copy buttons on results give it in full.</p>
+          </form>
+        </div>
       </div>
       <div id="preview-view"></div>
       <div id="settlement-view"></div>
@@ -179,7 +207,7 @@
     <!-- Reconcile -->
     <section id="section-reconcile" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Reconcile</h2>
+        <h2 class="heading-5" id="reconcile-title" tabindex="-1">Reconcile</h2>
       </div>
       <div class="grid-2">
         <div class="card write-only">
@@ -196,8 +224,9 @@
           <h3 class="title-2">Look up an import</h3>
           <form id="import-by-id-form" novalidate>
             <label class="field"><span class="field-label">Import ID</span>
-              <input id="import-by-id" type="text" placeholder="UUID" required></label>
+              <input id="import-by-id" type="text" placeholder="Paste an import ID" required></label>
             <button class="btn btn-secondary" type="submit">Look up</button>
+            <p class="caption-2 muted space-top">There is no import list yet, so lookup needs the full ID. Copy buttons on results give it in full.</p>
           </form>
         </div>
       </div>
@@ -207,7 +236,7 @@
     <!-- Exceptions -->
     <section id="section-exceptions" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Exceptions</h2>
+        <h2 class="heading-5" id="exceptions-title" tabindex="-1">Exceptions</h2>
         <button class="btn btn-ghost" type="button" data-refresh="exceptions">Refresh</button>
       </div>
       <div class="filter-row">
@@ -224,10 +253,10 @@
     <!-- Approvals -->
     <section id="section-approvals" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Approvals</h2>
+        <h2 class="heading-5" id="approvals-title" tabindex="-1">Approvals</h2>
         <button class="btn btn-ghost" type="button" data-refresh="approvals">Refresh</button>
       </div>
-      <p class="body-3 muted space-bottom">Maker-checker: refunds above the tenant threshold and financial adjustments are never executed by their requester. A different Operations Manager approves or rejects them here.</p>
+      <p class="body-3 muted space-bottom">Maker checker: refunds above the tenant threshold and financial adjustments are never executed by their requester. A different Operations Manager approves or rejects them here.</p>
       <h3 class="title-2 section-sub">Pending refund approvals</h3>
       <div id="refund-approvals"></div>
       <h3 class="title-2 section-sub">Pending adjustments</h3>
@@ -254,10 +283,10 @@
     <!-- Administration -->
     <section id="section-admin" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Administration</h2>
+        <h2 class="heading-5" id="administration-title" tabindex="-1">Administration</h2>
         <button class="btn btn-ghost" type="button" data-refresh="admin">Refresh</button>
       </div>
-      <h3 class="title-2 section-sub">Team &amp; Roles</h3>
+      <h3 class="title-2 section-sub">Team and roles</h3>
       <div id="member-list"></div>
       <div class="card space-top" id="admin-invite-card">
         <h3 class="title-2">Invite a team member</h3>
@@ -283,7 +312,7 @@
       </div>
       <h3 class="title-2 section-sub">Pending invitations</h3>
       <div id="invitation-list"></div>
-      <h3 class="title-2 section-sub">Tenant Settings</h3>
+      <h3 class="title-2 section-sub">Tenant settings</h3>
       <div class="card">
         <form id="tenant-settings-form" novalidate>
           <div class="form-row">
@@ -298,15 +327,15 @@
             <label class="field"><span class="field-label">Refund approval threshold (rupees)</span>
               <input id="tenant-threshold" type="number" min="0" step="1" placeholder="5000"></label>
           </div>
-          <p class="caption-2 muted">Refunds above this amount need a second manager's approval. Default is ₹5,000.</p>
+          <p class="caption-2 muted">Refunds above this amount need a second manager approval. Default is ₹5,000.</p>
           <button class="btn btn-primary" type="submit" id="tenant-save">Save settings</button>
         </form>
       </div>
-      <h3 class="title-2 section-sub">API Credentials</h3>
+      <h3 class="title-2 section-sub">API credentials</h3>
       <div id="credential-list"></div>
       <div class="card space-top" id="admin-credentials-card">
         <h3 class="title-2">Create an API credential</h3>
-        <p class="body-3 muted">Merchant-scoped and revocable. The secret is shown once; use it as the Basic-auth password with the public ID as the username.</p>
+        <p class="body-3 muted">Scoped to one merchant and revocable. The secret is shown once. Use it as the Basic auth password with the public ID as the username.</p>
         <form id="credential-form" novalidate>
           <div class="form-row">
             <label class="field"><span class="field-label">Merchant</span>
@@ -320,34 +349,34 @@
         </form>
         <p id="credential-secret" class="note-box space-top" role="status" hidden></p>
       </div>
-      <h3 class="title-2 section-sub">Plan &amp; Usage</h3>
+      <h3 class="title-2 section-sub">Plan and usage</h3>
       <div class="card"><div id="plan-view"></div></div>
     </section>
 
     <!-- Reports -->
     <section id="section-reports" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Reports</h2>
+        <h2 class="heading-5" id="reports-title" tabindex="-1">Reports</h2>
         <button class="btn btn-ghost" type="button" data-refresh="reports">Refresh</button>
       </div>
       <div id="report-summary"></div>
     </section>
 
-    <!-- Audit Log -->
+    <!-- Audit log -->
     <section id="section-audit" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Audit Log</h2>
+        <h2 class="heading-5" id="audit-log-title" tabindex="-1">Audit log</h2>
         <button class="btn btn-ghost" type="button" data-refresh="audit">Refresh</button>
         <button class="btn btn-ghost" type="button" id="audit-export-btn">Download CSV</button>
       </div>
-      <p class="body-3 muted space-bottom">Role changes, invitations, approvals and denied access attempts. Audit rows are append-only and cannot be edited or deleted. The CSV export (auditors only, newest 1,000 rows) is formula-sanitised.</p>
+      <p class="body-3 muted space-bottom">Role changes, invitations, approvals and denied access attempts. Audit rows are append only and cannot be edited or deleted. The CSV export (auditors only, newest 1,000 rows) is formula sanitised.</p>
       <div id="audit-list"></div>
     </section>
 
-    <!-- Platform Console -->
+    <!-- Platform console -->
     <section id="section-platform" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Platform Console</h2>
+        <h2 class="heading-5" id="platform-console-title" tabindex="-1">Platform console</h2>
         <button class="btn btn-ghost" type="button" data-refresh="platform">Refresh</button>
       </div>
       <p class="body-3 muted space-bottom">Platform roles only. Platform Support can see tenant health but cannot read tenant financial data.</p>
@@ -359,19 +388,16 @@
       <div id="platform-audit-list"></div>
     </section>
 
-    <footer class="page-foot">
-      <p class="caption-2 muted">LedgerFlow is a simulated settlement system. All data is synthetic, money is held in integer paise, and the fee is a fixed 2 percent. Nothing here moves real money.</p>
-    </footer>
     <section id="section-security" class="panel-section" hidden>
       <div class="section-head">
-        <h2 class="heading-5">Security</h2>
+        <h2 class="heading-5" id="security-title" tabindex="-1">Security</h2>
         <button class="btn btn-ghost" type="button" data-refresh="security">Refresh</button>
       </div>
-      <p class="body-3 muted space-bottom">Two-factor authentication (TOTP) for your sign-in. The secret is encrypted on the server and the code is checked against your authenticator app; platform administrators must keep it on.</p>
+      <p class="body-3 muted space-bottom">Two factor authentication (TOTP) for your sign-in. The secret is encrypted on the server and the code is checked against your authenticator app; platform administrators must keep it on.</p>
       <div id="mfa-status" class="card"></div>
       <div class="card space-top" id="mfa-enroll-card" hidden>
         <h3 class="title-2">Set up authenticator app</h3>
-        <p class="body-3 muted">Add the account to your authenticator app, then enter the 6-digit code to finish. Your recovery codes are shown once after that — save them somewhere safe.</p>
+        <p class="body-3 muted">Add the account to your authenticator app, then enter the 6-digit code to finish. Your recovery codes are shown once after that, so save them somewhere safe.</p>
         <button class="btn btn-primary" type="button" id="mfa-start-btn">Set up authenticator app</button>
         <div id="mfa-setup" hidden>
           <label class="field space-top">
@@ -397,7 +423,7 @@
         </div>
       </div>
       <div class="card space-top" id="mfa-disable-card" hidden>
-        <h3 class="title-2">Turn off two-factor authentication</h3>
+        <h3 class="title-2">Turn off two factor authentication</h3>
         <p class="body-3 muted">Needs your password and a current code. Platform administrators cannot turn it off. Your other sessions are signed out when you do this.</p>
         <form id="mfa-disable-form" novalidate>
           <div class="form-row">
@@ -406,13 +432,36 @@
             <label class="field"><span class="field-label">Authenticator code</span>
               <input id="mfa-disable-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6" required></label>
           </div>
-          <button class="btn btn-secondary" type="submit" id="mfa-disable-btn">Turn off two-factor authentication</button>
+          <button class="btn btn-secondary" type="submit" id="mfa-disable-btn">Turn off two factor authentication</button>
         </form>
       </div>
     </section>
+    <footer class="page-foot">
+      <p class="caption-2 muted">LedgerFlow is a simulated settlement system. All data is synthetic, money is held in integer paise, and the fee is a fixed 2%. Nothing here moves real money.</p>
+    </footer>
   </main>
+  </div>
 </div>
 
+<div id="confirm-overlay" class="dialog-overlay" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <h2 class="heading-5" id="confirm-title">Confirm</h2>
+    <p class="dialog-body" id="confirm-body"></p>
+    <div class="dialog-preview" id="confirm-preview" hidden></div>
+    <form id="confirm-form" novalidate>
+      <label class="field" id="confirm-field-wrap" hidden>
+        <span class="field-label" id="confirm-field-label">Value</span>
+        <input id="confirm-input" type="text">
+      </label>
+      <p id="confirm-error" class="error-text" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-secondary" type="button" id="confirm-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="confirm-ok">Confirm</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script src="/theme.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

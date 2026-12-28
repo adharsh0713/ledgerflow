@@ -54,19 +54,19 @@
           <table>
             <thead><tr><th scope="col">Side</th><th scope="col">Account</th><th scope="col" class="num">Debit</th><th scope="col" class="num">Credit</th></tr></thead>
             <tbody>
-              <tr><td class="mono">Dr</td><td>Processor receivable</td><td class="num">₹1,000</td><td class="num">—</td></tr>
-              <tr><td class="mono">Cr</td><td>Merchant payable</td><td class="num">—</td><td class="num">₹980</td></tr>
-              <tr><td class="mono">Cr</td><td>Fee revenue at 2%</td><td class="num">—</td><td class="num">₹20</td></tr>
+              <tr><td class="mono">Dr</td><td>Processor receivable</td><td class="num">₹1,000.00</td><td class="num">—</td></tr>
+              <tr><td class="mono">Cr</td><td>Merchant payable</td><td class="num">—</td><td class="num">₹980.00</td></tr>
+              <tr><td class="mono">Cr</td><td>Fee revenue at 2%</td><td class="num">—</td><td class="num">₹20.00</td></tr>
             </tbody>
           </table>
         </div>
         <div class="waterfall" aria-label="Settlement waterfall for the same capture">
-          <div><span>Gross</span><strong>₹1,000</strong></div>
-          <div><span>Fee at 2%</span><strong>₹20</strong></div>
-          <div><span>Refunds</span><strong>₹0</strong></div>
-          <div><span>Net payable</span><strong>₹980</strong></div>
+          <div><span>Gross</span><strong>₹1,000.00</strong></div>
+          <div><span>Less fee at 2%</span><strong>−₹20.00</strong></div>
+          <div><span>Less refunds</span><strong>−₹0.00</strong></div>
+          <div><span>Net payable</span><strong>₹980.00</strong></div>
         </div>
-        <p class="peek-note">Debits equal credits. Money is held in integer paise, entries never change after posting, and corrections are new entries.</p>
+        <p class="peek-note">Simulated example. Debits equal credits. Money is held in integer paise, entries never change after posting, and corrections are new entries.</p>
       </div>
     </div>
   </section>
@@ -146,7 +146,7 @@
         </article>
         <article class="faq-item">
           <h3 class="title-2">How is the fee worked out?</h3>
-          <p class="body-3">A fixed 2% of every capture, rounded half up to the paise. A ₹1,000 capture carries a ₹20 fee and a ₹980 net payable.</p>
+          <p class="body-3">A fixed 2% of every capture, rounded half up to the paise. A ₹1,000.00 capture carries a ₹20.00 fee and a ₹980.00 net payable, owed to the merchant until a simulated payout succeeds.</p>
         </article>
         <article class="faq-item">
           <h3 class="title-2">Why does the first request sometimes take a while?</h3>

@@ -113,6 +113,11 @@ button:disabled { cursor: not-allowed; opacity: 0.6; }
 .caption-2 { font-size: 14px; line-height: 20px; font-weight: 400; margin: 0; }
 .muted { color: var(--muted); }
 .mono { font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; }
+/* Numbers are sacred: tabular figures wherever amounts align or change,
+   so columns never wobble between rows or states. */
+.mono, .ref, td.num, th.num, .stat-value, .kv dd, .waterfall strong,
+.proof-strip strong, .step-num { font-variant-numeric: tabular-nums; }
+.state-detail { display: block; font-size: 12px; line-height: 16px; color: var(--muted); margin-top: 4px; }
 .brass { color: var(--brass); }
 
 /* Brand: balanced debit and credit columns */

@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in — LedgerFlow Console</title>
+<title>Sign in · LedgerFlow Console</title>
 <meta name="description" content="Sign in to the LedgerFlow console as operator, auditor or merchant.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f6b4f'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' fill='white' text-anchor='middle'%3EL%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#FAF9F6">
+<script>(function(){try{var t=localStorage.getItem('ledgerflow-theme');if(t!=='dark'&&t!=='light'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='dark'?'#131209':'#FAF9F6');}catch(e){}})();</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%230F6B4F'/%3E%3Crect x='10' y='8' width='7' height='18' rx='2' fill='white'/%3E%3Crect x='23' y='8' width='7' height='18' rx='2' fill='%23E3F2EC'/%3E%3Crect x='10' y='29' width='20' height='2' fill='%23E3B341'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -16,20 +18,34 @@
 
 <div class="login-wrap">
   <main class="login-card" id="main">
+    <div class="login-top">
+      <a class="brand" href="/">
+        <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="8" fill="#0F6B4F"/><rect x="10" y="8" width="7" height="18" rx="2" fill="#FFFFFF"/><rect x="23" y="8" width="7" height="18" rx="2" fill="#E3F2EC"/><rect x="10" y="29" width="20" height="2" fill="#E3B341"/></svg>
+        <span class="brand-name">LedgerFlow</span>
+      </a>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">Dark mode</button>
+    </div>
     <p><a class="back-link" href="/">&larr; Back to the LedgerFlow home page</a></p>
     <p class="login-eyebrow">LedgerFlow Console</p>
     <h1 class="heading-3">Sign in to the console</h1>
-    <p class="body-3 muted">Use one of the demo logins. Operator can write, auditor is read only, merchant login opens one merchant portal. Sign-in uses a server-side session cookie; nothing is stored in this browser.</p>
+    <p class="body-3 muted">Use one of the demo logins. Operator can write, auditor is read only, merchant login opens one merchant portal. Sign in uses a server side session cookie. Only your light or dark choice is stored in this browser.</p>
     <form id="login-form" novalidate>
       <label class="field">
         <span class="field-label">Username</span>
-        <input id="login-user" type="text" autocomplete="username" placeholder="operator" required>
+        <input id="login-user" type="text" autocomplete="username" required>
       </label>
       <label class="field">
         <span class="field-label">Password</span>
-        <input id="login-pass" type="password" autocomplete="current-password" placeholder="operator" required>
+        <input id="login-pass" type="password" autocomplete="current-password" required>
       </label>
       <p id="login-error" class="error-text" role="alert" hidden></p>
+      <div id="login-waking" class="waking" role="status" hidden>
+        <p class="title-2">Waking the server</p>
+        <p class="body-3">The application and its database sleep when idle. Waking them usually takes 20 to 60 seconds. Your sign in is still in progress, so keep this page open.</p>
+        <p class="caption-2">Waiting <span class="mono" id="login-waking-seconds">0</span> seconds</p>
+        <div class="ruled" aria-hidden="true"><div></div><div></div><div></div></div>
+      </div>
+      <p id="login-retry-row" hidden><button class="btn btn-secondary btn-block" type="button" id="login-retry">Try signing in again</button></p>
       <button class="btn btn-primary btn-block" type="submit" id="login-btn">Sign in</button>
     </form>
     <p class="caption-2"><a href="#" id="forgot-link">Forgot your password?</a></p>
@@ -37,11 +53,12 @@
       <form id="forgot-form" novalidate>
         <label class="field">
           <span class="field-label">Email</span>
-          <input id="forgot-email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          <input id="forgot-email" type="email" autocomplete="email" required>
         </label>
         <button class="btn btn-secondary btn-block" type="submit">Send reset link</button>
       </form>
       <p id="forgot-note" class="note-box space-top" role="status" hidden></p>
+      <p class="caption-2 exit-row"><a href="#" data-exit-to-login>Back to sign in</a></p>
     </div>
     <div id="reset-box" hidden>
       <h2 class="heading-5">Reset your password</h2>
@@ -54,6 +71,7 @@
         <button class="btn btn-primary btn-block" type="submit">Reset password</button>
       </form>
       <p id="reset-note" class="note-box space-top" role="status" hidden></p>
+      <p class="caption-2 exit-row"><a href="/login.html">Back to sign in</a></p>
     </div>
     <div id="invite-box" hidden>
       <h2 class="heading-5">Accept your invitation</h2>
@@ -61,7 +79,7 @@
       <form id="invite-form" novalidate>
         <label class="field">
           <span class="field-label">Display name</span>
-          <input id="invite-name" type="text" autocomplete="name" placeholder="Your name">
+          <input id="invite-name" type="text" autocomplete="name">
         </label>
         <label class="field">
           <span class="field-label">Password (at least 8 characters)</span>
@@ -71,14 +89,15 @@
         <button class="btn btn-primary btn-block" type="submit">Accept invitation</button>
       </form>
       <p id="invite-note" class="note-box space-top" role="status" hidden></p>
+      <p class="caption-2 exit-row"><a href="/login.html">Back to sign in</a></p>
     </div>
     <div id="mfa-box" hidden>
-      <h2 class="heading-5">Two-factor authentication</h2>
+      <h2 class="heading-5">Two factor authentication</h2>
       <p class="body-3 muted">Your password was accepted. Enter the 6-digit code from your authenticator app to finish signing in.</p>
       <form id="mfa-form" novalidate>
         <label class="field">
           <span class="field-label">Authenticator code</span>
-          <input id="mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6" required>
+          <input id="mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
         </label>
         <p id="mfa-error" class="error-text" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" type="submit" id="mfa-btn">Verify and sign in</button>
@@ -87,15 +106,16 @@
       <form id="mfa-recovery-form" novalidate hidden>
         <label class="field">
           <span class="field-label">Recovery code</span>
-          <input id="mfa-recovery-code" type="text" autocomplete="off" placeholder="XXXX-XXXX" required>
+          <input id="mfa-recovery-code" type="text" autocomplete="off" required>
         </label>
         <p class="caption-2 muted">A recovery code works once. Using one signs you in and clears your authenticator, so you will need to set it up again afterwards.</p>
         <button class="btn btn-secondary btn-block" type="submit" id="mfa-recovery-btn">Sign in with recovery code</button>
       </form>
+      <p class="caption-2 exit-row"><a href="#" data-exit-to-login>Cancel and sign in as someone else</a></p>
     </div>
     <div id="mfa-enroll-box" hidden>
       <h2 class="heading-5">Set up two-factor authentication</h2>
-      <p class="body-3 muted">Your platform-admin role requires two-factor authentication. Add the account below to your authenticator app, then enter the 6-digit code to finish signing in.</p>
+      <p class="body-3 muted">Your platform admin role requires two-factor authentication. Add the account below to your authenticator app, then enter the 6-digit code to finish signing in.</p>
       <label class="field">
         <span class="field-label">Authenticator setup (copy into your app)</span>
         <input id="mfa-enroll-uri" type="text" readonly>
@@ -107,28 +127,30 @@
       <form id="mfa-enroll-form" novalidate>
         <label class="field">
           <span class="field-label">Authenticator code</span>
-          <input id="mfa-enroll-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6" required>
+          <input id="mfa-enroll-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
         </label>
         <p id="mfa-enroll-error" class="error-text" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" type="submit" id="mfa-enroll-btn">Verify and sign in</button>
       </form>
       <p id="mfa-enroll-note" class="note-box space-top" role="status" hidden></p>
+      <p class="caption-2 exit-row"><a href="#" data-exit-to-login>Cancel and sign in as someone else</a></p>
     </div>
     <div id="mfa-recovery-codes-box" hidden>
       <h2 class="heading-5">Save your recovery codes</h2>
-      <p class="body-3 muted">These are shown only once. Each code works once if you lose your authenticator. Store them somewhere safe — not in this browser.</p>
+      <p class="body-3 muted">These are shown only once. Each code works once if you lose your authenticator. Store them somewhere safe, not in this browser.</p>
       <pre id="mfa-recovery-codes" class="code-block"></pre>
-      <button class="btn btn-primary btn-block" type="button" id="mfa-codes-done">I have saved them — continue to the console</button>
+      <button class="btn btn-primary btn-block" type="button" id="mfa-codes-done">I have saved them, continue to the console</button>
     </div>
     <div class="demo-logins">
-      <p class="caption-2">Demo logins</p>
-      <button type="button" class="chip-btn" data-user="operator" data-pass="operator">operator / operator</button>
-      <button type="button" class="chip-btn" data-user="auditor" data-pass="auditor">auditor / auditor</button>
-      <button type="button" class="chip-btn" data-user="merchant" data-pass="merchant">merchant / merchant</button>
+      <p class="caption-2">Demo logins, no signup needed</p>
+      <button type="button" class="chip-btn" data-user="operator" data-pass="operator">Sign in as operator</button>
+      <button type="button" class="chip-btn" data-user="auditor" data-pass="auditor">Sign in as auditor</button>
+      <button type="button" class="chip-btn" data-user="merchant" data-pass="merchant">Sign in as merchant</button>
     </div>
   </main>
 </div>
 
+<script src="/theme.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

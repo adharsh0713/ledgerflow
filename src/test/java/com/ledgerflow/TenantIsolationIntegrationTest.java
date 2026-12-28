@@ -275,6 +275,17 @@ class TenantIsolationIntegrationTest {
 
     // ------------------------------------------------------------- auth
     @Test
+    void publicStaticAssetsAreReachableWithoutLogin() throws Exception {
+        // /theme.js must be public like the other static assets, or the
+        // dark-mode toggle is dead on the landing and login pages and
+        // the persisted theme never applies before sign-in.
+        for (String path : new String[] {"/", "/index.html", "/login.html",
+                "/console.html", "/app.js", "/theme.js", "/styles.css"}) {
+            mockMvc.perform(get(path)).andExpect(status().isOk());
+        }
+    }
+
+    @Test
     void validLoginCreatesCookieSessionInvalidLoginIs401() throws Exception {
         MvcResult ok = mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)

@@ -80,9 +80,32 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  var inrFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
   function rupees(paise) {
     var n = Number(paise || 0) / 100;
-    return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    // Indian grouping (lakh/crore), paise always shown, true minus sign
+    // (U+2212) before the symbol on negatives.
+    return inrFormat.format(n).replace('-', '−');
+  }
+
+  /* Money-action failure copy answers "did money move?" first.
+     A 4xx (except 409) means the server rejected the request, so
+     nothing posted. A 409 can mean the original request already
+     posted and this was a conflicting replay. No response / 5xx is
+     genuinely ambiguous: say so and point at the state check instead
+     of inviting a blind retry that could double-post. */
+  function moneyError(err, checkHint) {
+    var detail = (err && err.message) || 'Request failed.';
+    if (err && err.status === 409) {
+      showError('This may already have posted, so nothing new was added. ' + detail +
+        ' Check the current state before retrying. ' + (checkHint || ''));
+    } else if (err && err.status && err.status < 500) {
+      showError('No money moved and nothing posted. ' + detail);
+    } else {
+      showError('The result is unknown: the request may or may not have posted. ' +
+        'Do not retry blindly. Check the current state first. ' + (checkHint || '') +
+        ' (' + detail + ')');
+    }
   }
 
   function toPaise(rupeesValue) {
@@ -257,6 +280,12 @@
     }
     box.innerHTML = html;
     box.hidden = !html;
+    // Money CTAs name the action and the amount, live as it is typed:
+    // "Capture ₹980.00", never a bare "Capture" / "Confirm".
+    if (confirmOpts.confirmLabelFor) {
+      var label = confirmOpts.confirmLabelFor(document.getElementById('confirm-input').value);
+      if (label) document.getElementById('confirm-ok').textContent = label;
+    }
   }
   function closeConfirm(result) {
     var overlay = document.getElementById('confirm-overlay');
@@ -416,6 +445,12 @@
           }
           var error = new Error(message);
           error.status = res.status;
+          // Keep the server correlation ID visible: it is the reference
+          // an operator quotes when tracing this exact failure.
+          if (data && data.correlationId) {
+            error.correlationId = data.correlationId;
+            error.message = message + ' (Reference ' + data.correlationId + ')';
+          }
           throw error;
         }
         return data;
@@ -1180,13 +1215,16 @@
       var captured = settled.reduce(function (sum, p) { return sum + (p.capturedPaise || 0); }, 0);
       var refunded = payments.reduce(function (sum, p) { return sum + (p.refundedPaise || 0); }, 0);
       var payable = settled.reduce(function (sum, p) { return sum + (p.netPayablePaise || 0); }, 0);
+      var readyToSettle = payments.filter(function (p) {
+        return (p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED') && !p.settlementBatchId;
+      }).length;
       var queue = document.getElementById('overview-queue');
       var awaiting = payments.filter(function (p) { return p.status === 'CREATED' || p.status === 'AUTHORIZED'; }).length;
       if (queue) {
         queue.innerHTML = '<div class="queue-grid">' +
           '<button type="button" class="queue-card" data-goto="exceptions"><p class="stat-label">Open exceptions</p><p class="stat-value">' + openTotal + '</p><p class="stat-sub">Waiting in Exceptions. Open the queue.</p></button>' +
           '<button type="button" class="queue-card" data-goto="payments"><p class="stat-label">Payments awaiting capture</p><p class="stat-value">' + awaiting + '</p><p class="stat-sub">Created or authorized, in the latest ' + payments.length + ' payments loaded.</p></button>' +
-          '<button type="button" class="queue-card" data-goto="settlements"><p class="stat-label">Captured, ready to settle</p><p class="stat-value">' + settled.length + '</p><p class="stat-sub">Captured or refunded, in the latest ' + payments.length + ' payments loaded. Preview a settlement.</p></button>' +
+          '<button type="button" class="queue-card" data-goto="settlements"><p class="stat-label">Captured, ready to settle</p><p class="stat-value">' + readyToSettle + '</p><p class="stat-sub">Captured and not in a settlement batch yet, in the latest ' + payments.length + ' payments loaded. Preview a settlement.</p></button>' +
           '</div>';
         queue.querySelectorAll('[data-goto]').forEach(function (btn) {
           btn.addEventListener('click', function () { showSection(btn.dataset.goto, { focus: true }); });
@@ -1196,14 +1234,14 @@
         cards.innerHTML =
           statCard('Captured amount', rupees(captured), 'In the latest ' + payments.length + ' payments loaded') +
           statCard('Refunded amount', rupees(refunded), 'In the latest ' + payments.length + ' payments loaded') +
-          statCard('Net payable', rupees(payable), 'Owed to this merchant, latest payments only') +
+          statCard('Net payable in latest payments', rupees(payable), 'After fees and refunds. The ledger statement holds the posted balance.') +
           statCard('Payments loaded', payments.length, 'Latest first, up to 100');
       } else {
         cards.innerHTML =
           statCard('Merchants loaded', merchantList().length, 'Up to 100 loaded from the server') +
           statCard('Payments loaded', payments.length, settled.length + ' captured or refunded among them') +
           statCard('Captured volume', rupees(captured), 'Gross, in the latest ' + payments.length + ' payments') +
-          statCard('Merchant payable', rupees(payable), 'In the latest payments. ' + openTotal + ' open exceptions');
+          statCard('Net payable in latest payments', rupees(payable), 'After fees and refunds, not a ledger balance. ' + openTotal + ' open exceptions');
       }
       if (!payments.length) {
         recent.innerHTML = emptyState('No payments yet', 'Create a payment in the Payments section to see it here.');
@@ -1298,22 +1336,30 @@
   function paymentRow(p, canAct) {
     var actions = '';
     if (p.status === 'CREATED' && hasPerm('payments.authorize')) {
-      actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="authorize" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '">Authorize</button>';
+      actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="authorize" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.amountPaise + '">Authorize</button>';
     }
     if (p.status === 'CREATED' && hasPerm('payments.void')) {
-      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '">Void</button>';
+      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.amountPaise + '">Void</button>';
     }
     if (p.status === 'AUTHORIZED' && hasPerm('payments.capture')) {
       actions += '<button class="btn btn-primary btn-sm" type="button" data-act="capture" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.amountPaise + '">Capture</button>';
     }
     if (p.status === 'AUTHORIZED' && hasPerm('payments.void')) {
-      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '">Void</button>';
+      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.amountPaise + '">Void</button>';
     }
     if ((p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED') && hasPerm('refunds.request')) {
       actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="refund" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.refundablePaise + '">Refund</button>';
     }
+    // Pending vs posted vs settled, in words under the chip: a status
+    // alone does not say whether money has posted or been paid out.
+    var stateDetail = '';
+    if (p.status === 'CREATED') stateDetail = 'Not authorized yet. Nothing has posted.';
+    else if (p.status === 'AUTHORIZED') stateDetail = 'Authorized' + (p.authorizedAt ? ' ' + fmtDateTime(p.authorizedAt) : '') + '. No ledger entry yet; capture posts it.';
+    else if (p.status === 'VOIDED') stateDetail = 'Voided before capture. Nothing posted.';
+    else if (p.settlementBatchId) stateDetail = 'Captured' + (p.capturedAt ? ' ' + fmtDateTime(p.capturedAt) : '') + '. In a settlement batch; payout is separate and simulated.';
+    else if (p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED' || p.status === 'REFUNDED') stateDetail = 'Captured' + (p.capturedAt ? ' ' + fmtDateTime(p.capturedAt) : '') + '. Posted to the ledger, not settled yet.';
     return '<tr><td>' + refHtml(p.merchantReference) + '</td><td>' + esc(merchantName(p.merchantId)) +
-      '</td><td>' + statusChip(p.status) + '</td><td class="num">' + rupees(p.amountPaise) +
+      '</td><td>' + statusChip(p.status) + (stateDetail ? '<span class="state-detail">' + esc(stateDetail) + '</span>' : '') + '</td><td class="num">' + rupees(p.amountPaise) +
       '</td><td class="num">' + rupees(p.capturedPaise) + '</td><td class="num">' + rupees(p.refundedPaise) +
       '</td><td class="num">' + rupees(p.feePaise) + '</td><td class="num">' + rupees(p.netPayablePaise) + '</td>' +
       (canAct ? '<td><div class="row-actions">' + (actions || '<span class="caption-2 muted">—</span>') + '</div></td>' : '') + '</tr>';
@@ -1339,9 +1385,13 @@
     api('/merchants/' + encodeURIComponent(merchantId) + '/ledger')
       .then(function (ledger) {
         var entries = ledger.entries || [];
+        var payableBalance = Number(ledger.merchantPayableBalancePaise || 0);
         var head = '<div class="stat-grid space-bottom">' +
-          statCard('Merchant payable', rupees(ledger.merchantPayableBalancePaise), esc(merchantName(merchantId))) +
-          statCard('Journal entries', entries.length, 'posted for this merchant') +
+          statCard('Merchant payable balance', rupees(payableBalance),
+            payableBalance < 0
+              ? 'Negative: refunds and debits exceed credits for ' + merchantName(merchantId) + ', so the merchant owes this amount back in the simulation.'
+              : 'Posted balance owed to ' + merchantName(merchantId) + ' in the simulation. Payout is separate.') +
+          statCard('Journal entries', entries.length, 'of ' + (ledger.totalEntries != null ? ledger.totalEntries : entries.length) + ' posted for this merchant') +
           '</div>';
         if (!entries.length) {
           box.innerHTML = head + emptyState('No journal entries yet', 'Capture a payment for this merchant to post the first entry.');
@@ -1358,7 +1408,10 @@
             }).join('');
             return '<article class="ledger-entry"><div class="ledger-entry-head"><div>' +
               '<h3 class="title-2">' + esc(en.description || labelFor(en.businessType)) + '</h3>' +
-              '<p class="caption-2 muted">Entry ' + refHtml(en.entryRef) + (en.createdAt ? ' · ' + esc(fmtDateTime(en.createdAt)) : '') + '</p></div>' +
+              '<p class="caption-2 muted">Entry ' + refHtml(en.entryRef) +
+              (en.businessRef ? ' · For ' + refHtml(en.businessRef) : '') +
+              (en.postedAt ? ' · Posted ' + esc(fmtDateTime(en.postedAt)) : '') +
+              (en.status ? ' · ' + esc(labelFor(en.status)) : '') + '</p></div>' +
               (balanced
                 ? '<span class="balanced">Balanced · debits ' + rupees(en.totalDebitsPaise) + ' = credits ' + rupees(en.totalCreditsPaise) + '</span>'
                 : '<span class="unbalanced">Not balanced · debits ' + rupees(en.totalDebitsPaise) + ', credits ' + rupees(en.totalCreditsPaise) + '</span>') +
@@ -1379,8 +1432,8 @@
   function waterfallHtml(gross, fees, refunds, net) {
     return '<div class="waterfall">' +
       '<div><span>Gross</span><strong>' + rupees(gross) + '</strong></div>' +
-      '<div><span>Fees at 2%</span><strong>' + rupees(fees) + '</strong></div>' +
-      '<div><span>Refunds</span><strong>' + rupees(refunds) + '</strong></div>' +
+      '<div><span>Less fees at 2%</span><strong>' + rupees(-fees) + '</strong></div>' +
+      '<div><span>Less refunds</span><strong>' + rupees(-refunds) + '</strong></div>' +
       '<div><span>Net payable</span><strong>' + rupees(net) + '</strong></div></div>';
   }
   function renderSettlement(s) {
@@ -1391,12 +1444,18 @@
         '</td><td class="num">' + rupees(item.feeAmountPaise) + '</td><td class="num">' + rupees(item.refundAmountPaise) +
         '</td><td class="num">' + rupees(item.netPayablePaise) + '</td></tr>';
     }).join('');
+    var stateNote = s.status === 'COMPLETED'
+      ? 'Completed means the batch is built and its payments are marked settled. It does not mean paid out: the simulated payout is the separate step below.'
+      : 'Failed is terminal: the payout was abandoned, no further attempts are accepted, and no simulated payout was made.';
     box.innerHTML = '<div class="card space-bottom"><h3 class="title-2">Settlement ' + esc(s.batchRef) + ' ' + statusChip(s.status) + '</h3>' +
+      '<p class="body-3 muted">' + esc(stateNote) + '</p>' +
       waterfallHtml(s.grossAmountPaise, s.feeAmountPaise, s.refundAmountPaise, s.netPayablePaise) +
       '<dl class="kv"><dt>Merchant</dt><dd>' + esc(merchantName(s.merchantId)) + '</dd>' +
       '<dt>Batch reference</dt><dd>' + refHtml(s.batchRef) + '</dd>' +
       '<dt>Settlement ID</dt><dd>' + refHtml(s.id) + '</dd>' +
       '<dt>Period</dt><dd>' + esc(fmtDate(s.periodStart)) + ' to ' + esc(fmtDate(s.periodEnd)) + '</dd>' +
+      (s.createdAt ? '<dt>Built</dt><dd>' + esc(fmtDateTime(s.createdAt)) + '</dd>' : '') +
+      (s.cutoffAt ? '<dt>Cutoff</dt><dd>' + esc(fmtDateTime(s.cutoffAt)) + ' (' + esc(s.cutoffTimezone || '') + ')</dd>' : '') +
       '<dt>Items</dt><dd>' + s.itemCount + '</dd></dl></div>' +
       (items ? '<p class="list-meta">Showing all ' + (s.items || []).length + ' items in this settlement.</p>' + tableHtml(['Payment', 'Gross', 'Fee', 'Refund', 'Net'], items) :
         emptyState('No items in this settlement', 'The period had no captured payments waiting to settle.')) +
@@ -1482,8 +1541,8 @@
           var btn = document.getElementById('payout-submit');
           var simulate = !!document.getElementById('payout-simulate-failure').checked;
           var proceed = simulate
-            ? openConfirm({ title: 'Simulate a failed payout?', body: 'This test control makes the simulated processor fail the attempt for settlement ' + batch.batchRef + '. The settlement stays completed and a new attempt can be triggered afterwards.', confirmLabel: 'Simulate failure', danger: true })
-            : Promise.resolve({ value: null });
+            ? openConfirm({ title: 'Simulate a failed payout?', body: 'This test control makes the simulated processor fail the attempt for settlement ' + batch.batchRef + ' (' + rupees(batch.netPayablePaise) + '). No payout posts. The settlement stays completed and a new attempt can be triggered afterwards.', confirmLabel: 'Simulate failed payout of ' + rupees(batch.netPayablePaise), danger: true })
+            : openConfirm({ title: 'Trigger simulated payout?', body: 'This attempts the simulated payout of ' + rupees(batch.netPayablePaise) + ' for settlement ' + batch.batchRef + '. No real money moves. A succeeded attempt posts the payout once and cannot be undone here; a failed attempt posts nothing and can be retried.', confirmLabel: 'Pay out ' + rupees(batch.netPayablePaise) + ' (simulated)' });
           proceed.then(function (choice) {
             if (!choice) return;
             setBusy(btn, true, 'Triggering…');
@@ -1492,10 +1551,13 @@
             idempotencyKey: randomKey('payout-'),
             json: { simulateFailure: simulate }
           }).then(function (a) {
-            showNote('Payout attempt ' + a.attemptNumber + ' ' + labelFor(a.status).toLowerCase() + ' (' + rupees(a.amountPaise) + ').', document.getElementById('settlement-view'));
+            showNote(a.status === 'SUCCEEDED'
+              ? 'Simulated payout succeeded: ' + rupees(a.amountPaise) + ' posted once for this settlement. No real money moved.'
+              : 'Simulated payout attempt ' + a.attemptNumber + ' failed, so no payout posted and no money moved. The settlement stays completed; trigger a new attempt to retry.',
+              document.getElementById('settlement-view'));
             return api('/settlements/' + encodeURIComponent(batch.id));
           }).then(renderSettlement)
-            .catch(function (err) { showError(err.message); })
+            .catch(function (err) { moneyError(err, 'Reload this settlement and check the payout attempts list.'); })
             .finally(function () { setBusy(btn, false); });
           });
         });
@@ -1504,15 +1566,15 @@
           if (!hasPerm('settlements.cancel')) { showError('Your role cannot abandon payouts.'); return; }
           openConfirm({
             title: 'Abandon this payout?',
-            body: 'Settlement ' + batch.batchRef + ' becomes failed and no further payout attempts are accepted. Failed is terminal. Net payable is ' + rupees(batch.netPayablePaise) + '.',
-            confirmLabel: 'Abandon payout', danger: true
+            body: 'Settlement ' + batch.batchRef + ' becomes failed and no further payout attempts are accepted. Failed is terminal and cannot be undone. The ' + rupees(batch.netPayablePaise) + ' net payable will not be paid out by this batch.',
+            confirmLabel: 'Abandon payout of ' + rupees(batch.netPayablePaise), danger: true
           }).then(function (choice) {
             if (!choice) return;
             setBusy(abandonBtn, true, 'Abandoning…');
             api('/settlements/' + encodeURIComponent(batch.id) + '/payouts/abandon', { method: 'POST', json: {} })
               .then(function (s) {
                 renderSettlement(s);
-                showNote('Settlement ' + s.batchRef + ' marked failed.', document.getElementById('settlement-view'));
+                showNote('Payout abandoned. Settlement ' + s.batchRef + ' is failed and terminal; no simulated payout was made and no further attempts are accepted.', document.getElementById('settlement-view'));
               })
               .catch(function (err) { showError(err.message); })
               .finally(function () { setBusy(abandonBtn, false); });
@@ -1533,7 +1595,10 @@
       '<dt>Total rows</dt><dd>' + imp.totalRows + '</dd>' +
       '<dt>Matched</dt><dd>' + imp.matchedCount + '</dd>' +
       '<dt>Exceptions</dt><dd>' + imp.exceptionCount + '</dd>' +
-      '<dt>Replayed</dt><dd>' + (imp.replayed ? 'Yes, same file imported before' : 'No') + '</dd></dl>' +
+      '<dt>Replayed</dt><dd>' + (imp.replayed ? 'Yes, same file imported before; no duplicates were added' : 'No') + '</dd>' +
+      (imp.createdAt ? '<dt>Imported</dt><dd>' + esc(fmtDateTime(imp.createdAt)) + '</dd>' : '') +
+      (imp.suppressedExceptionCount ? '<dt>Suppressed exceptions</dt><dd>' + imp.suppressedExceptionCount + ' already known, not raised again</dd>' : '') +
+      '</dl><p class="body-3 muted">Importing matches statement rows and raises exceptions. It posts no journal entries and moves no money; corrections are separate entries.</p>' +
       (imp.exceptionCount ? '<button class="btn btn-secondary" type="button" id="goto-exceptions">View exceptions</button>' : '') +
       '</div>';
     var gotoBtn = document.getElementById('goto-exceptions');
@@ -1560,7 +1625,7 @@
           return;
         }
         var canResolve = hasPerm('exceptions.approve_resolution');
-        var headers = ['Type', 'Severity', 'Status', 'Description', 'Notes'];
+        var headers = ['Type', 'Severity', 'Status', 'Description', 'Context', 'Resolution'];
         if (canResolve) headers.push('Actions');
         box.innerHTML = '<p class="list-meta">Showing ' + list.length + ' of ' + (page.totalElements != null ? page.totalElements : list.length) + ' exceptions that match, latest first.</p>' +
           tableHtml(headers, list.map(function (ex) {
@@ -1568,8 +1633,13 @@
             if (canResolve && ex.status === 'OPEN') {
               resolve = '<button class="btn btn-secondary btn-sm" type="button" data-resolve="' + ex.id + '" data-desc="' + esc(ex.description || labelFor(ex.type)) + '">Resolve</button>';
             }
+            var context = (ex.paymentId ? 'Payment ' + refHtml(ex.paymentId, shortId(ex.paymentId) + '…') : 'No payment matched') +
+              (ex.createdAt ? '<span class="state-detail">Raised ' + esc(fmtDateTime(ex.createdAt)) + '</span>' : '') +
+              (ex.assignedTo ? '<span class="state-detail">Assigned to ' + esc(ex.assignedTo) + '</span>' : '');
+            var resolution = esc(ex.resolutionNotes || '—') +
+              (ex.resolvedBy ? '<span class="state-detail">Resolved by ' + esc(ex.resolvedBy) + (ex.resolvedAt ? ', ' + esc(fmtDateTime(ex.resolvedAt)) : '') + '</span>' : '');
             return '<tr><td>' + esc(labelFor(ex.type)) + '</td><td>' + esc(labelFor(ex.severity)) + '</td><td>' + statusChip(ex.status) +
-              '</td><td>' + esc(ex.description || '') + '</td><td>' + esc(ex.resolutionNotes || '—') + '</td>' +
+              '</td><td>' + esc(ex.description || '') + '</td><td>' + context + '</td><td>' + resolution + '</td>' +
               (canResolve ? '<td><div class="row-actions">' + (resolve || '<span class="caption-2 muted">—</span>') + '</div></td>' : '') + '</tr>';
           }).join(''));
       })
@@ -1607,7 +1677,7 @@
           return;
         }
         var canDecideRefund = hasPerm('refunds.approve');
-        var refundHeaders = ['Payment ID', 'Amount', 'Requested by', 'Status'];
+        var refundHeaders = ['Payment ID', 'Merchant', 'Amount', 'Requested by', 'Requested', 'Status'];
         if (canDecideRefund) refundHeaders.push('Actions');
         refundBox.innerHTML = '<p class="list-meta">Showing all ' + list.length + ' pending refund approvals.</p>' + tableHtml(refundHeaders,
           list.map(function (a) {
@@ -1616,8 +1686,10 @@
               decide = '<button class="btn btn-primary btn-sm" type="button" data-refund-approve="' + a.id + '" data-amount="' + a.amountPaise + '">Approve</button>' +
                 ' <button class="btn btn-ghost btn-sm" type="button" data-refund-reject="' + a.id + '" data-amount="' + a.amountPaise + '">Reject</button>';
             }
-            return '<tr><td>' + refHtml(a.paymentId, shortId(a.paymentId) + '…') + '</td><td class="num">' + rupees(a.amountPaise) +
-              '</td><td>' + esc(a.requestedByEmail || '') + '</td><td>' + statusChip(a.status) + '</td>' +
+            return '<tr><td>' + refHtml(a.paymentId, shortId(a.paymentId) + '…') + '</td><td>' + esc(merchantName(a.merchantId)) +
+              '</td><td class="num">' + rupees(a.amountPaise) +
+              '</td><td>' + esc(a.requestedByEmail || '') + '</td><td>' + esc(fmtDateTime(a.createdAt)) + '</td><td>' + statusChip(a.status) +
+              '<span class="state-detail">Not posted yet. Approval posts it.</span></td>' +
               (canDecideRefund ? '<td><div class="row-actions">' + decide + '</div></td>' : '') + '</tr>';
           }).join(''));
       }).catch(function (err) { showError(err.message); });
@@ -1630,7 +1702,7 @@
           return;
         }
         var canDecideAdj = hasPerm('adjustments.approve');
-        var adjHeaders = ['Merchant', 'Amount', 'Direction', 'Reason', 'Proposed by', 'Status'];
+        var adjHeaders = ['Merchant', 'Amount', 'Direction', 'Reason', 'Proposed by', 'Proposed', 'Status'];
         if (canDecideAdj) adjHeaders.push('Actions');
         adjBox.innerHTML = '<p class="list-meta">Showing all ' + list.length + ' pending adjustments.</p>' + tableHtml(adjHeaders,
           list.map(function (a) {
@@ -1641,7 +1713,8 @@
             }
             return '<tr><td>' + esc(merchantName(a.merchantId)) + '</td><td class="num">' + rupees(a.amountPaise) +
               '</td><td>' + esc(labelFor(a.direction)) + '</td><td>' + esc(a.reason) + '</td><td>' + esc(a.proposedByEmail || '') +
-              '</td><td>' + statusChip(a.status) + '</td>' +
+              '</td><td>' + esc(fmtDateTime(a.createdAt)) + '</td><td>' + statusChip(a.status) +
+              '<span class="state-detail">Not posted yet. Approval posts it.</span></td>' +
               (canDecideAdj ? '<td><div class="row-actions">' + decide + '</div></td>' : '') + '</tr>';
           }).join(''));
       }).catch(function (err) { showError(err.message); });
@@ -1793,12 +1866,13 @@
     var box = document.getElementById('report-summary');
     if (!box) return;
     api('/tenants/' + me.currentTenantId + '/reports/summary').then(function (r) {
-      box.innerHTML = '<div class="stat-grid">' +
-        statCard('Captured gross', rupees(r.capturedGrossPaise), r.paymentsCount + ' payments') +
-        statCard('Fees', rupees(r.feePaise), '2% on captures') +
-        statCard('Merchant payable', rupees(r.merchantPayablePaise), r.merchantsCount + ' merchants') +
+      box.innerHTML = '<p class="list-meta">Tenant totals as of ' + esc(fmtDateTime(r.generatedAt)) + '. Simulated money; no real funds move.</p>' +
+        '<div class="stat-grid">' +
+        statCard('Captured gross', rupees(r.capturedGrossPaise), r.paymentsCount + ' captured or refunded payments') +
+        statCard('Fees', rupees(r.feePaise), '2% on captures, before refund fee returns') +
+        statCard('Net payable on captures', rupees(r.merchantPayablePaise), 'After fees and refunds across ' + r.merchantsCount + ' merchants. Not a ledger balance.') +
         statCard('Open exceptions', String(r.openExceptions), 'need attention') +
-        statCard('Settled', rupees(r.settlementsCompletedPaise), 'completed settlements') +
+        statCard('In completed settlements', rupees(r.settlementsCompletedPaise), 'Net payable assigned to completed batches. Payout attempts are separate.') +
         '</div>';
     }).catch(function (err) { showError(err.message); });
   };
@@ -1829,11 +1903,11 @@
         return;
       }
       box.innerHTML = '<p class="list-meta">Showing the latest ' + list.length + ' of ' + (page.totalElements != null ? page.totalElements : list.length) + ' audit events.</p>' +
-        tableHtml(['When', 'Actor', 'Action', 'Entity', 'Outcome', 'Details'],
+        tableHtml(['When', 'Actor', 'Action', 'Entity', 'Outcome', 'Reason', 'Details'],
         list.map(function (e) {
           return '<tr><td>' + esc(fmtDateTime(e.createdAt)) + '</td><td>' + esc(e.actor || '') +
             '</td><td>' + esc(labelFor(e.action)) + '</td><td>' + esc(labelFor(e.entityType)) + ' ' + (e.entityId ? refHtml(e.entityId, shortId(e.entityId) + '…') : '') +
-            '</td><td>' + statusChip(e.outcome) + '</td><td>' + esc(e.details || '') + '</td></tr>';
+            '</td><td>' + statusChip(e.outcome) + '</td><td>' + esc(e.reasonCode ? labelFor(e.reasonCode) : '—') + '</td><td>' + esc(e.details || '') + '</td></tr>';
         }).join(''));
     }).catch(function (err) { showError(err.message); });
   }
@@ -1981,10 +2055,10 @@
         idempotencyKey: randomKey('pay'),
         json: { merchantId: merchantId, merchantReference: ref, amountPaise: toPaise(amount), currency: 'INR' }
       }).then(function (p) {
-        showNote('Payment ' + p.merchantReference + ' created. Authorize it from the list below.', document.getElementById('payment-list'));
+        showNote('Payment ' + p.merchantReference + ' created for ' + rupees(p.amountPaise) + '. No money has moved and nothing has posted; authorize it from the list below.', document.getElementById('payment-list'));
         e.target.reset();
         loadPayments();
-      }).catch(function (err) { showError(err.message); })
+      }).catch(function (err) { moneyError(err, 'Refresh the payments list and look for reference ' + ref + ' before creating it again.'); })
         .finally(function () { setBusy(btn, false); });
     });
 
@@ -2002,34 +2076,35 @@
       if (act === 'authorize') {
         setBusy(btn, true, 'Authorizing…');
         api('/payments/' + id + '/authorize', { method: 'POST', json: {} })
-          .then(function () { showNote('Payment authorized.', document.getElementById('payment-list')); loadPayments(); })
-          .catch(function (err) { showError(err.message); })
+          .then(function () { showNote('Payment ' + (btn.dataset.ref || '') + ' authorized for ' + rupees(Number(btn.dataset.amount)) + '. This is a simulated hold only: no ledger entry has posted and no money has moved. Capture posts the entry.', document.getElementById('payment-list')); loadPayments(); })
+          .catch(function (err) { moneyError(err, 'Refresh the payments list to see whether it is authorized.'); loadPayments(); })
           .finally(function () { setBusy(btn, false); });
       } else if (act === 'void') {
         openConfirm({
           title: 'Void this payment?',
-          body: 'Payment ' + (btn.dataset.ref || '') + ' will be voided and cannot be captured after this. No ledger entry has posted yet.',
-          confirmLabel: 'Void payment', danger: true
+          body: 'Payment ' + (btn.dataset.ref || '') + ' (' + rupees(Number(btn.dataset.amount)) + ') will be voided and cannot be captured after this. No ledger entry has posted, so voiding releases the simulated hold and moves no money.',
+          confirmLabel: 'Void ' + rupees(Number(btn.dataset.amount)) + ' payment', danger: true
         }).then(function (choice) {
           if (!choice) return;
           setBusy(btn, true, 'Voiding…');
           api('/payments/' + id + '/void', { method: 'POST', json: {} })
-            .then(function () { showNote('Payment voided.', document.getElementById('payment-list')); loadPayments(); })
-            .catch(function (err) { showError(err.message); })
+            .then(function () { showNote('Payment ' + (btn.dataset.ref || '') + ' voided. Nothing posted and no money moved.', document.getElementById('payment-list')); loadPayments(); })
+            .catch(function (err) { moneyError(err, 'Refresh the payments list to see whether it is voided.'); loadPayments(); })
             .finally(function () { setBusy(btn, false); });
         });
       } else if (act === 'capture') {
         var full = Number(btn.dataset.amount);
         openConfirm({
           title: 'Capture payment ' + (btn.dataset.ref || ''),
-          body: 'Capturing posts a balanced journal entry at once. The fee is 2% of the captured amount, rounded half up to the paise.',
-          confirmLabel: 'Capture',
+          body: 'Capturing posts a balanced journal entry at once in the simulation. The fee is 2% of the captured amount, rounded half up to the paise. Net payable is owed to the merchant; it is not paid out until a settlement payout succeeds.',
+          confirmLabel: 'Capture ' + rupees(full),
+          confirmLabelFor: function (value) { var v = toPaise(value); return v > 0 ? 'Capture ' + rupees(v) : 'Capture'; },
           input: { label: 'Capture amount in rupees, full amount is ' + rupees(full), type: 'number', value: String(full / 100), min: '0.01', step: '0.01', required: true, requiredMessage: 'Enter a capture amount.' },
           previewFor: function (value) {
             var paise = toPaise(value);
             if (!paise || paise <= 0) return '<p class="caption-2 muted">Enter an amount to see the fee and net payable.</p>';
             var fee = feeForPaise(paise);
-            return '<dl class="kv"><dt>Capture</dt><dd>' + rupees(paise) + '</dd><dt>Fee at 2%</dt><dd>' + rupees(fee) + '</dd><dt>Net payable</dt><dd>' + rupees(paise - fee) + '</dd></dl>';
+            return '<dl class="kv"><dt>Capture</dt><dd>' + rupees(paise) + '</dd><dt>Less fee at 2%</dt><dd>' + rupees(-fee) + '</dd><dt>Net payable</dt><dd>' + rupees(paise - fee) + '</dd></dl>';
           },
           validate: function (value) {
             var paise = toPaise(value);
@@ -2045,23 +2120,24 @@
             idempotencyKey: 'capture-' + id,
             json: { amountPaise: paise }
           }).then(function (p) {
-            showNote('Captured ' + rupees(p.capturedPaise) + '. Fee ' + rupees(p.feePaise) + ', net payable ' + rupees(p.netPayablePaise) + '.', document.getElementById('payment-list'));
+            showNote('Captured ' + rupees(p.capturedPaise) + ' and posted the balanced entry. Fee ' + rupees(p.feePaise) + ', net payable ' + rupees(p.netPayablePaise) + ' owed to the merchant, not paid out yet.', document.getElementById('payment-list'));
             loadPayments();
-          }).catch(function (err) { showError(err.message); })
+          }).catch(function (err) { moneyError(err, 'Refresh the payments list: if it shows Captured, the entry posted and retrying the same capture replays safely.'); loadPayments(); })
             .finally(function () { setBusy(btn, false); });
         });
       } else if (act === 'refund') {
         var max = Number(btn.dataset.amount);
         openConfirm({
           title: 'Refund payment ' + (btn.dataset.ref || ''),
-          body: 'Refunding posts a reversing entry. The 2% fee on the refunded part is returned, so merchant payable falls by the net amount. Refunds above the tenant threshold wait for a second manager.',
-          confirmLabel: 'Refund',
+          body: 'Refunding posts a reversing entry in the simulation. The 2% fee on the refunded part is returned, so merchant payable falls by the net amount. Refunds above the tenant threshold post nothing yet: they wait for a second manager.',
+          confirmLabel: 'Refund ' + rupees(max),
+          confirmLabelFor: function (value) { var v = toPaise(value); return v > 0 ? 'Refund ' + rupees(v) : 'Refund'; },
           input: { label: 'Refund amount in rupees, refundable is ' + rupees(max), type: 'number', value: String(max / 100), min: '0.01', step: '0.01', required: true, requiredMessage: 'Enter a refund amount.' },
           previewFor: function (value) {
             var paise = toPaise(value);
             if (!paise || paise <= 0) return '<p class="caption-2 muted">Enter an amount to see the fee returned and the net reduction.</p>';
             var fee = feeForPaise(paise);
-            return '<dl class="kv"><dt>Refund</dt><dd>' + rupees(paise) + '</dd><dt>Fee returned at 2%</dt><dd>' + rupees(fee) + '</dd><dt>Payable reduction</dt><dd>' + rupees(paise - fee) + '</dd></dl>';
+            return '<dl class="kv"><dt>Refund</dt><dd>' + rupees(paise) + '</dd><dt>Less fee returned at 2%</dt><dd>' + rupees(-fee) + '</dd><dt>Payable reduction</dt><dd>' + rupees(paise - fee) + '</dd></dl>';
           },
           validate: function (value) {
             var paise = toPaise(value);
@@ -2077,11 +2153,11 @@
             idempotencyKey: 'refund-' + id + '-' + refundPaise,
             json: { amountPaise: refundPaise }
           }).then(function (p) {
-            showNote('Refunded ' + rupees(p.refundedPaise) + ' in total on this payment.', document.getElementById('payment-list'));
+            showNote('Refund posted. ' + rupees(p.refundedPaise) + ' refunded in total on this payment; merchant payable now reflects the fee returned on the refunded part.', document.getElementById('payment-list'));
             loadPayments();
           }).catch(function (err) {
-            if (err.status === 202) { showNote(err.message, document.getElementById('payment-list')); loadPayments(); }
-            else { showError(err.message); }
+            if (err.status === 202) { showNote('No refund has posted yet. This refund is above the approval threshold and is waiting for a second manager in Approvals. (' + err.message + ')', document.getElementById('payment-list')); loadPayments(); }
+            else { moneyError(err, 'Refresh the payments list and check the Refunded amount before retrying.'); loadPayments(); }
           }).finally(function () { setBusy(btn, false); });
         });
       }
@@ -2117,11 +2193,11 @@
         setBusy(btn, false);
         return openConfirm({
           title: 'Build this settlement?',
-          body: 'For ' + merchantName(merchantId) + ', ' + fmtDate(start) + ' to ' + fmtDate(end) + '. Building completes the settlement in the same step and marks its payments settled.',
-          confirmLabel: 'Build settlement',
+          body: 'For ' + merchantName(merchantId) + ', ' + fmtDate(start) + ' to ' + fmtDate(end) + '. Building completes the batch in the same step and marks its payments settled. It does not pay out: the simulated payout is a separate step after building, and no real money moves.',
+          confirmLabel: 'Build settlement, net ' + rupees(preview.netPayablePaise),
           previewHtml: '<dl class="kv"><dt>Gross</dt><dd>' + rupees(preview.grossAmountPaise) + '</dd>' +
-            '<dt>Fees at 2%</dt><dd>' + rupees(preview.feeAmountPaise) + '</dd>' +
-            '<dt>Refunds</dt><dd>' + rupees(preview.refundAmountPaise) + '</dd>' +
+            '<dt>Less fees at 2%</dt><dd>' + rupees(-preview.feeAmountPaise) + '</dd>' +
+            '<dt>Less refunds</dt><dd>' + rupees(-preview.refundAmountPaise) + '</dd>' +
             '<dt>Net payable</dt><dd>' + rupees(preview.netPayablePaise) + '</dd>' +
             '<dt>Items</dt><dd>' + preview.itemCount + '</dd></dl>'
         }).then(function (choice) {
@@ -2136,8 +2212,8 @@
       }).then(function (settlement) {
         if (!settlement) return;
         renderSettlement(settlement);
-        showNote('Settlement ' + settlement.batchRef + ' completed. Net payable ' + rupees(settlement.netPayablePaise) + '.', document.getElementById('settlement-view'));
-      }).catch(function (err) { showError(err.message); })
+        showNote('Settlement ' + settlement.batchRef + ' built and completed. Net payable ' + rupees(settlement.netPayablePaise) + '. Nothing has been paid out yet; trigger the simulated payout below when ready.', document.getElementById('settlement-view'));
+      }).catch(function (err) { moneyError(err, 'Look the settlement up by batch reference, or preview again: payments already in a batch will no longer appear as waiting.'); })
         .finally(function () { setBusy(btn, false); });
     });
 
@@ -2197,11 +2273,11 @@
         .then(function (imp) {
           renderImport(imp);
           showNote(imp.replayed
-            ? 'This file was imported before. Replayed with no duplicates.'
-            : 'Imported ' + imp.totalRows + ' rows: ' + imp.matchedCount + ' matched, ' + imp.exceptionCount + ' exceptions.',
+            ? 'This file was imported before, so it replayed with no duplicates and no new exceptions. Importing posts no entries and moves no money.'
+            : 'Imported ' + imp.totalRows + ' rows: ' + imp.matchedCount + ' matched, ' + imp.exceptionCount + ' exceptions raised. Importing posts no entries and moves no money.',
             document.getElementById('import-view'));
         })
-        .catch(function (err) { showError(err.message); })
+        .catch(function (err) { moneyError(err, 'Reimporting the same file replays safely with no duplicates.'); })
         .finally(function () { setBusy(btn, false); });
     });
 
@@ -2242,7 +2318,7 @@
       if (!btn) return;
       openConfirm({
         title: 'Resolve this exception?',
-        body: (btn.dataset.desc || 'This exception') + ' Resolving records your notes in the resolution trail and closes the exception.',
+        body: (btn.dataset.desc || 'This exception') + ' Resolving records your notes and closes the exception. It moves no money and posts no entry; any correction is a separate adjustment or entry.',
         confirmLabel: 'Resolve exception',
         input: { label: 'Resolution notes, required', type: 'text', placeholder: 'What you checked and what you decided', required: true, requiredMessage: 'Notes are required to resolve an exception.' }
       }).then(function (choice) {
@@ -2252,7 +2328,7 @@
           method: 'POST',
           json: { resolutionNotes: choice.value, assignedTo: me.username }
         }).then(function () {
-          showNote('Exception resolved.', document.getElementById('exception-list'));
+          showNote('Exception resolved and closed. No money moved and no entry posted; your notes are in the resolution trail.', document.getElementById('exception-list'));
           loadExceptions();
           refreshExceptionBadge();
         }).catch(function (err) { showError(err.message); })
@@ -2288,10 +2364,13 @@
         setBusy(btn, true, 'Working…');
         api(path, { method: 'POST', json: { reason: choice.value } })
           .then(function () {
-            showNote(approveBtn ? 'Approved.' : 'Rejected.', document.getElementById('section-approvals'));
+            showNote(approveBtn
+              ? 'Approved: the ' + noun + (amount ? ' of ' + amount : '') + ' has executed and posted its journal entry. Your reason is recorded.'
+              : 'Rejected: the ' + noun + (amount ? ' of ' + amount : '') + ' is closed and nothing posted. Your reason is recorded.',
+              document.getElementById('section-approvals'));
             loadApprovals();
           })
-          .catch(function (err) { showError(err.message); })
+          .catch(function (err) { moneyError(err, 'Reload Approvals: if the item is gone from Pending, the decision already recorded.'); loadApprovals(); })
           .finally(function () { setBusy(btn, false); });
       });
     });
@@ -2316,7 +2395,7 @@
         method: 'POST',
         json: { merchantId: merchantId, amountPaise: toPaise(amount), direction: direction, reason: reason }
       }).then(function () {
-        showNote('Adjustment proposed. A different manager must approve it before it posts.');
+        showNote('Adjustment proposed: ' + rupees(toPaise(amount)) + ', ' + labelFor(direction).toLowerCase() + '. Nothing has posted. A different manager must approve it before it posts.');
         e.target.reset();
         loadApprovals();
       }).catch(function (err) { showError(err.message); })

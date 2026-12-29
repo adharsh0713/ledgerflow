@@ -8,6 +8,7 @@ import com.ledgerflow.domain.ReconciliationException;
 import com.ledgerflow.domain.ReconciliationMatch;
 import com.ledgerflow.domain.StatementImport;
 import com.ledgerflow.domain.StatementLine;
+import com.ledgerflow.dto.Dtos.CursorPageResponse;
 import com.ledgerflow.dto.Dtos.PageResponse;
 import com.ledgerflow.dto.Dtos.ReconciliationExceptionResponse;
 import com.ledgerflow.dto.Dtos.ReconciliationImportResponse;
@@ -661,6 +662,60 @@ public class ReconciliationService {
             }
         }
         return ex;
+    }
+
+
+    /** Import statuses a list filter may name (V7 lifecycle). */
+    private static final java.util.Set<String> IMPORT_STATUSES =
+        java.util.Set.of("IN_PROGRESS", "COMPLETED", "FAILED");
+
+    /**
+     * import list, newest first (createdAt desc,
+     * id desc), keyset-paged on (createdAt, id) like the payments
+     * timeline. Authorization matches the import detail read exactly:
+     * reconciliation.read is required, which merchant viewers do not
+     * hold (SAAS section 5.3) — imports are tenant-level records with
+     * no merchant attribution, so there is no merchant scope to
+     * narrow them to, and listing them for a merchant viewer would
+     * disclose other merchants' statement activity. A merchant
+     * viewer therefore gets the same 403 here as on
+     * GET /reconciliation/imports/{id}; the controller's coarse role
+     * gate is unchanged. Size is clamped like the timeline
+     * (1..Pagination.MAX_PAGE_SIZE); an invalid status or cursor is
+     * a 400 in the standard error shape. Rows carry replayed=false:
+     * replay is a property of an upload response, not of the import.
+     */
+    @Transactional(readOnly = true)
+    public CursorPageResponse<ReconciliationImportResponse> listImports(
+            String status, String cursor, int size) {
+        UUID tenantId = tenantId();
+        authz.requirePermission(tenantId, Permissions.RECONCILIATION_READ);
+        String statusFilter = parseImportStatus(status);
+        int safeSize = Math.max(1, Math.min(size, com.ledgerflow.web.Pagination.MAX_PAGE_SIZE));
+        org.springframework.data.domain.Pageable pageable =
+            org.springframework.data.domain.PageRequest.of(0, safeSize);
+        List<StatementImport> rows;
+        if (cursor == null || cursor.isBlank()) {
+            rows = importRepository.findListFirst(tenantId, statusFilter, pageable);
+        } else {
+            KeysetCursor.Position after = KeysetCursor.decode(cursor);
+            rows = importRepository.findListAfter(
+                tenantId, statusFilter, after.createdAt(), after.id(), pageable);
+        }
+        String nextCursor = rows.size() < safeSize ? null
+            : KeysetCursor.encode(rows.get(rows.size() - 1).getCreatedAt(),
+                                  rows.get(rows.size() - 1).getId());
+        return new CursorPageResponse<>(
+            rows.stream().map(i -> toResponse(i, false)).toList(), safeSize, nextCursor);
+    }
+
+    private static String parseImportStatus(String status) {
+        if (status == null || status.isBlank()) return null;
+        if (!IMPORT_STATUSES.contains(status)) {
+            throw ApiException.badRequest("Invalid import status: "
+                + status.substring(0, Math.min(status.length(), 64)));
+        }
+        return status;
     }
 
     @Transactional(readOnly = true)

@@ -6,7 +6,9 @@ import com.ledgerflow.domain.TenantMembership;
 import com.ledgerflow.dto.Dtos.CreateMerchantRequest;
 import com.ledgerflow.dto.Dtos.CreatePaymentRequest;
 import com.ledgerflow.dto.Dtos.PaymentActionRequest;
+import com.ledgerflow.dto.Dtos.CreateSettlementRequest;
 import com.ledgerflow.dto.Dtos.PaymentResponse;
+import com.ledgerflow.dto.Dtos.PayoutRequest;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.AppUserRepository;
 import com.ledgerflow.repository.PasswordResetTokenRepository;
@@ -19,7 +21,11 @@ import com.ledgerflow.service.AuthService;
 import com.ledgerflow.service.IdempotencyService;
 import com.ledgerflow.service.MerchantService;
 import com.ledgerflow.service.PaymentService;
+import com.ledgerflow.service.OverviewService;
+import com.ledgerflow.service.PayoutService;
+import com.ledgerflow.service.ReconciliationService;
 import com.ledgerflow.service.ReportingService;
+import com.ledgerflow.service.SettlementService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -92,6 +98,10 @@ class TenantIsolationIntegrationTest {
     @Autowired PaymentService paymentService;
     @Autowired AuthService authService;
     @Autowired ReportingService reportingService;
+    @Autowired SettlementService settlementService;
+    @Autowired PayoutService payoutService;
+    @Autowired OverviewService overviewService;
+    @Autowired ReconciliationService reconciliationService;
     @Autowired com.ledgerflow.service.TenantAdminService adminService;
     @Autowired TenantRepository tenantRepository;
     @Autowired TenantMembershipRepository membershipRepository;
@@ -160,6 +170,15 @@ class TenantIsolationIntegrationTest {
         authenticate(userId, tenantId, role);
         PaymentResponse p = paymentService.createPayment(
             new CreatePaymentRequest(merchantId, ref, 10_000, "INR"), "k-" + ref).body();
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "ka-" + ref).body();
+        return paymentService.capture(p.id(), new PaymentActionRequest(null, false), "kc-" + ref).body();
+    }
+
+    private PaymentResponse capturedPaymentAmount(UUID tenantId, UUID userId,
+                                                  UUID merchantId, String ref, long amountPaise) {
+        authenticate(userId, tenantId, "OPERATIONS_MANAGER");
+        PaymentResponse p = paymentService.createPayment(
+            new CreatePaymentRequest(merchantId, ref, amountPaise, "INR"), "k-" + ref).body();
         paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "ka-" + ref).body();
         return paymentService.capture(p.id(), new PaymentActionRequest(null, false), "kc-" + ref).body();
     }
@@ -374,5 +393,121 @@ class TenantIsolationIntegrationTest {
             org.springframework.data.domain.PageRequest.of(0, 50));
         assertTrue(events.content().stream()
             .anyMatch(e -> "MEMBER_ROLE_CHANGED".equals(e.action())));
+    }
+
+    // ------------------------------------- list/aggregates
+    /**
+     * Settlement/import lists + overview aggregates against real
+     * PostgreSQL: ready-to-settle excludes the already-settled
+     * payment, the ledger payable balance matches the hand-computed
+     * credits minus debits, payout state is the latest attempt, and
+     * a merchant viewer is scoped (and denied imports) exactly as on
+     * the existing reads. Fresh tenant so the figures are exact.
+     * Hand-computed: B captures 50000 (fee 1000, net 49000) and
+     * settles; A captures 10000 (fee 200) then refunds 2500
+     * (feeRefund 50), netPayable 10000-200-(2500-50)=7350, ready;
+     * C captures 20000 (net 19600), ready; D is authorised and
+     * voided. Payable balance: M1 49000-49000+9800-2450=7350,
+     * M2 19600, tenant 26950.
+     */
+    @Test
+    void phase3ListsAndAggregatesAreScopedAndExact() {
+        UUID tenant = createTenant("phase3-" + UUID.randomUUID().toString().substring(0, 8));
+        TenantContextHolder.set(tenant);
+        adminService.seedChartOfAccounts(tenant);
+        UUID manager = createUserInTenant(tenant, "OPERATIONS_MANAGER");
+        UUID merchant1 = merchantIn(tenant, manager, "OPERATIONS_MANAGER");
+        UUID merchant2 = merchantIn(tenant, manager, "OPERATIONS_MANAGER");
+
+        // B: captured and settled (wide period so the cutoff includes it).
+        capturedPaymentAmount(tenant, manager, merchant1, "PAY-P3-B", 50_000);
+        authenticate(manager, tenant, "OPERATIONS_MANAGER");
+        var batch = settlementService.createSettlement(new CreateSettlementRequest(
+            merchant1, java.time.LocalDate.of(2020, 1, 1),
+            java.time.LocalDate.of(2099, 12, 31), null), "k-p3-settle").body();
+        assertEquals(49000, batch.netPayablePaise());
+        // One failed payout attempt: latest status FAILED, count 1.
+        payoutService.createPayoutAttempt(batch.id(), new PayoutRequest(true), "k-p3-payout");
+
+        // A: captured then partly refunded, after the settlement.
+        PaymentResponse a = capturedPayment(
+            tenant, manager, "OPERATIONS_MANAGER", merchant1, "PAY-P3-A");
+        authenticate(manager, tenant, "OPERATIONS_MANAGER");
+        paymentService.refund(a.id(), new PaymentActionRequest(2500L, false), "k-p3-refund");
+        // C: captured on merchant 2. D: authorised then voided.
+        capturedPaymentAmount(tenant, manager, merchant2, "PAY-P3-C", 20_000);
+        authenticate(manager, tenant, "OPERATIONS_MANAGER");
+        PaymentResponse d = paymentService.createPayment(
+            new CreatePaymentRequest(merchant2, "PAY-P3-D", 7000, "INR"), "k-p3-d").body();
+        paymentService.authorize(d.id(), new PaymentActionRequest(null, false), "ka-p3-d");
+        paymentService.voidPayment(d.id(), "kv-p3-d");
+
+        // One tenant-level import with a single unmatched row dated
+        // far outside every capture window: 1 OPEN exception with no
+        // payment, importsCount 1.
+        String csv = "statement_ref,payment_ref,amount_paise,currency,value_date\n"
+            + "S1,PAY-P3-UNKNOWN,1000,INR,2020-01-01\n";
+        reconciliationService.importStatement(
+            csv.getBytes(java.nio.charset.StandardCharsets.UTF_8), "p3.csv", "operator");
+
+        authenticate(manager, tenant, "OPERATIONS_MANAGER");
+        var agg = overviewService.aggregates(null);
+        assertEquals(4, agg.totalPayments());
+        assertEquals(0, agg.authorizedCount());
+        assertEquals(2, agg.capturedCount());          // B (settled) + C
+        assertEquals(1, agg.partiallyRefundedCount()); // A
+        assertEquals(0, agg.refundedCount());
+        assertEquals(1, agg.voidedCount());            // D
+        assertEquals(2, agg.readyToSettleCount());     // A + C, B excluded
+        assertEquals(7350 + 19600, agg.readyToSettleNetPayablePaise());
+        assertEquals(26950, agg.merchantPayableBalancePaise());
+        assertEquals(1, agg.settlementsCount());
+        assertEquals(49000, agg.settlementsCompletedNetPaise());
+        assertEquals(1, agg.openExceptions());
+        assertEquals(1, agg.importsCount());
+        assertEquals("INR", agg.currency());
+
+        var aggM1 = overviewService.aggregates(merchant1);
+        assertEquals(2, aggM1.totalPayments());
+        assertEquals(1, aggM1.readyToSettleCount());
+        assertEquals(7350, aggM1.readyToSettleNetPayablePaise());
+        assertEquals(7350, aggM1.merchantPayableBalancePaise());
+        assertEquals(0, aggM1.openExceptions(),
+            "payment-less exceptions are not attributable to a merchant");
+
+        var settlements = settlementService.listSettlements(null, null, null, 20);
+        assertEquals(1, settlements.content().size());
+        assertEquals(batch.id(), settlements.content().get(0).id());
+        assertEquals("FAILED", settlements.content().get(0).payoutStatus());
+        assertEquals(1, settlements.content().get(0).payoutAttemptCount());
+        assertEquals(0, settlementService
+            .listSettlements(merchant2, null, null, 20).content().size());
+        assertEquals(1, reconciliationService.listImports(null, null, 20).content().size());
+        assertEquals(0, reconciliationService
+            .listImports("FAILED", null, 20).content().size());
+
+        // Merchant viewer assigned to merchant 1 only.
+        UUID viewer = createUserInTenant(tenant, "MERCHANT_VIEWER");
+        TenantMembership viewerMembership = membershipRepository
+            .findByTenantIdAndUserId(tenant, viewer).orElseThrow();
+        TenantContextHolder.set(tenant);
+        jdbc.update("INSERT INTO merchant_user_access (id, created_at, updated_at,"
+                + " tenant_id, membership_id, merchant_id) VALUES"
+                + " (gen_random_uuid(), now(), now(), ?, ?, ?)",
+            tenant, viewerMembership.getId(), merchant1);
+        authenticate(viewer, tenant, "MERCHANT_VIEWER");
+        var aggViewer = overviewService.aggregates(null);
+        assertEquals(2, aggViewer.totalPayments());
+        assertEquals(7350, aggViewer.merchantPayableBalancePaise());
+        assertEquals(0, aggViewer.openExceptions());
+        assertEquals(0, aggViewer.importsCount());
+        assertEquals(1, settlementService.listSettlements(null, null, null, 20)
+            .content().size());
+        ApiException unassigned = assertThrows(ApiException.class,
+            () -> settlementService.listSettlements(merchant2, null, null, 20));
+        assertEquals(404, unassigned.getStatus().value());
+        ApiException importsDenied = assertThrows(ApiException.class,
+            () -> reconciliationService.listImports(null, null, 20));
+        assertEquals(403, importsDenied.getStatus().value());
     }
 }

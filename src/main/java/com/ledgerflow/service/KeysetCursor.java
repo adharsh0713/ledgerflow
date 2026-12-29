@@ -17,12 +17,13 @@ import java.util.UUID;
  * deterministic even when two rows share a createdAt.
  *
  * <p>Encoding is base64url("<createdAt ISO-8601 instant>|<id>"), at
- * full instant precision. The older payments-timeline cursor carries
- * epoch millis; that truncation can skip a row created in the same
- * millisecond as the cursor row but after it, so the new lists do
- * not copy it. The timeline's existing format is left untouched so
- * cursors already handed to clients keep working. Clients must treat
- * the cursor as opaque either way.
+ * full instant precision. The older payments-timeline cursor carried
+ * epoch millis; that truncation re-admitted the cursor row itself
+ * (its real microsecond timestamp is after the millisecond floor),
+ * repeating the last row of every page. The timeline now uses this
+ * encoding too; {@link #decode} still accepts the legacy epoch-millis
+ * form so cursors already handed to clients keep working. Clients
+ * must treat the cursor as opaque either way.
  */
 public final class KeysetCursor {
 
@@ -44,7 +45,12 @@ public final class KeysetCursor {
                 StandardCharsets.UTF_8);
             String[] parts = raw.split("\\|", -1);
             if (parts.length != 2) throw new IllegalArgumentException("cursor must have 2 parts");
-            return new Position(Instant.parse(parts[0]), UUID.fromString(parts[1]));
+            // Legacy timeline cursors carry epoch millis (all digits);
+            // current cursors carry a full ISO-8601 instant.
+            Instant createdAt = parts[0].matches("-?\\d+")
+                ? Instant.ofEpochMilli(Long.parseLong(parts[0]))
+                : Instant.parse(parts[0]);
+            return new Position(createdAt, UUID.fromString(parts[1]));
         } catch (IllegalArgumentException | DateTimeParseException e) {
             throw ApiException.badRequest("Invalid pagination cursor");
         }

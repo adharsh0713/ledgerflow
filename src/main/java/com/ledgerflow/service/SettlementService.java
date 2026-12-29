@@ -8,11 +8,14 @@ import com.ledgerflow.domain.SettlementCutoff;
 import com.ledgerflow.domain.SettlementItem;
 import com.ledgerflow.domain.SettlementStatus;
 import com.ledgerflow.dto.Dtos.CreateSettlementRequest;
+import com.ledgerflow.dto.Dtos.CursorPageResponse;
+import com.ledgerflow.dto.Dtos.SettlementSummaryResponse;
 import com.ledgerflow.dto.Dtos.SettlementItemResponse;
 import com.ledgerflow.dto.Dtos.SettlementPreviewResponse;
 import com.ledgerflow.dto.Dtos.SettlementResponse;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.MerchantRepository;
+import com.ledgerflow.repository.PayoutAttemptRepository;
 import com.ledgerflow.repository.PaymentRepository;
 import com.ledgerflow.repository.SettlementBatchRepository;
 import com.ledgerflow.security.AuthorizationService;
@@ -45,6 +48,7 @@ import java.util.UUID;
 public class SettlementService {
 
     private final SettlementBatchRepository batchRepository;
+    private final PayoutAttemptRepository payoutAttemptRepository;
     private final PaymentRepository paymentRepository;
     private final MerchantRepository merchantRepository;
     private final MerchantService merchantService;
@@ -57,6 +61,7 @@ public class SettlementService {
     private final MerchantScopeService scope;
 
     public SettlementService(SettlementBatchRepository batchRepository,
+                             PayoutAttemptRepository payoutAttemptRepository,
                              PaymentRepository paymentRepository,
                              MerchantRepository merchantRepository,
                              MerchantService merchantService,
@@ -68,6 +73,7 @@ public class SettlementService {
                              AuthorizationService authz,
                              MerchantScopeService scope) {
         this.batchRepository = batchRepository;
+        this.payoutAttemptRepository = payoutAttemptRepository;
         this.paymentRepository = paymentRepository;
         this.merchantRepository = merchantRepository;
         this.merchantService = merchantService;
@@ -230,6 +236,87 @@ public class SettlementService {
             "Batch " + batch.getBatchRef() + " net payable " + Money.format(totals.net())
                 + " for " + eligible.size() + " payments");
         return CommandResult.created(response);
+    }
+
+
+    /**
+     * settlement list, newest first
+     * (createdAt desc, id desc), keyset-paged on (createdAt, id) like
+     * the payments timeline. Merchant scoping follows the payments
+     * list exactly: a merchant-scoped caller (merchant viewer or
+     * merchant-scoped API credential) sees only assigned merchants
+     * even with no merchantId filter, an empty assignment sees an
+     * empty page, and asking for an unassigned merchant is a 404
+     * with no disclosure. Payout state for the page comes from one
+     * aggregate query, never one query per batch. Size is clamped
+     * like the timeline (1..Pagination.MAX_PAGE_SIZE); an invalid
+     * status or cursor is a 400 in the standard error shape.
+     */
+    @Transactional(readOnly = true)
+    public CursorPageResponse<SettlementSummaryResponse> listSettlements(
+            UUID merchantId, String status, String cursor, int size) {
+        UUID tenantId = resolver.resolveTenantId();
+        authz.requirePermission(tenantId, Permissions.SETTLEMENTS_READ);
+        SettlementStatus statusFilter = parseStatus(status);
+        java.util.Set<UUID> allowed = scope.assignedMerchantIds(tenantId);
+        if (merchantId != null) scope.requireMerchantAccess(tenantId, merchantId);
+        int safeSize = Math.max(1, Math.min(size, com.ledgerflow.web.Pagination.MAX_PAGE_SIZE));
+        if (allowed != null && allowed.isEmpty()) {
+            return new CursorPageResponse<>(List.of(), safeSize, null);
+        }
+        boolean merchantScoped = merchantId != null || allowed != null;
+        java.util.Collection<UUID> merchantIds = merchantId != null
+            ? java.util.Set.of(merchantId)
+            : allowed != null ? allowed : java.util.Set.of(new UUID(0L, 0L));
+        org.springframework.data.domain.Pageable pageable =
+            org.springframework.data.domain.PageRequest.of(0, safeSize);
+        List<SettlementBatch> rows;
+        if (cursor == null || cursor.isBlank()) {
+            rows = batchRepository.findListFirst(
+                tenantId, merchantScoped, merchantIds, statusFilter, pageable);
+        } else {
+            KeysetCursor.Position after = KeysetCursor.decode(cursor);
+            rows = batchRepository.findListAfter(tenantId, merchantScoped, merchantIds,
+                statusFilter, after.createdAt(), after.id(), pageable);
+        }
+        java.util.Map<UUID, Object[]> payoutByBatch = new java.util.HashMap<>();
+        if (!rows.isEmpty()) {
+            for (Object[] row : payoutAttemptRepository.latestPayoutSummary(
+                    tenantId, rows.stream().map(SettlementBatch::getId).toList())) {
+                payoutByBatch.put((UUID) row[0], row);
+            }
+        }
+        List<SettlementSummaryResponse> content = rows.stream()
+            .map(b -> toSummaryResponse(b, payoutByBatch.get(b.getId())))
+            .toList();
+        String nextCursor = rows.size() < safeSize ? null
+            : KeysetCursor.encode(rows.get(rows.size() - 1).getCreatedAt(),
+                                  rows.get(rows.size() - 1).getId());
+        return new CursorPageResponse<>(content, safeSize, nextCursor);
+    }
+
+    /** Status filter: null/blank = all; anything else must name a
+     *  SettlementStatus exactly, or it is a 400 (never a 500 from
+     *  enum conversion, and never silently ignored). */
+    private static SettlementStatus parseStatus(String status) {
+        if (status == null || status.isBlank()) return null;
+        try {
+            return SettlementStatus.valueOf(status);
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest("Invalid settlement status: "
+                + status.substring(0, Math.min(status.length(), 64)));
+        }
+    }
+
+    private static SettlementSummaryResponse toSummaryResponse(
+            SettlementBatch b, Object[] payoutRow) {
+        return new SettlementSummaryResponse(
+            b.getId(), b.getBatchRef(), b.getMerchant().getId(),
+            b.getStatus().name(), b.getGrossAmountPaise(), b.getFeeAmountPaise(),
+            b.getRefundAmountPaise(), b.getNetPayablePaise(), b.getItemCount(),
+            b.getPeriodStart(), b.getPeriodEnd(), b.getCreatedAt(),
+            payoutRow == null ? "NONE" : (String) payoutRow[1],
+            payoutRow == null ? 0L : ((Number) payoutRow[2]).longValue());
     }
 
     @Transactional(readOnly = true)

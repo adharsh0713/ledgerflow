@@ -1,12 +1,15 @@
 package com.ledgerflow.repository;
 
 import com.ledgerflow.domain.SettlementBatch;
+import com.ledgerflow.domain.SettlementStatus;
+import org.springframework.data.domain.Pageable;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -31,4 +34,51 @@ public interface SettlementBatchRepository extends JpaRepository<SettlementBatch
 
     Optional<SettlementBatch> findByTenantIdAndMerchantIdAndPeriodStartAndPeriodEnd(
             UUID tenantId, UUID merchantId, LocalDate periodStart, LocalDate periodEnd);
+
+    /**
+     * settlement list, newest first, keyset-paged on
+     * (createdAt, id) like the payments timeline. Merchant scope is
+     * passed as a flag + id set: {@code merchantScoped=false} means
+     * every merchant in the tenant (the id set then holds one dummy
+     * id so the IN list is never empty); {@code true} restricts to
+     * exactly those merchants (one merchant filter, or a merchant
+     * viewer's assigned set). Status is an optional filter.
+     */
+    @Query("select b from SettlementBatch b where b.tenantId = :tenantId "
+         + "and (:merchantScoped = false or b.merchant.id in :merchantIds) "
+         + "and (:status is null or b.status = :status) "
+         + "order by b.createdAt desc, b.id desc")
+    List<SettlementBatch> findListFirst(@Param("tenantId") UUID tenantId,
+                                        @Param("merchantScoped") boolean merchantScoped,
+                                        @Param("merchantIds") java.util.Collection<UUID> merchantIds,
+                                        @Param("status") SettlementStatus status,
+                                        Pageable pageable);
+
+    /** Next keyset page: strictly after the cursor row in desc order. */
+    @Query("select b from SettlementBatch b where b.tenantId = :tenantId "
+         + "and (:merchantScoped = false or b.merchant.id in :merchantIds) "
+         + "and (:status is null or b.status = :status) "
+         + "and ((b.createdAt < :createdAt) or (b.createdAt = :createdAt and b.id < :id)) "
+         + "order by b.createdAt desc, b.id desc")
+    List<SettlementBatch> findListAfter(@Param("tenantId") UUID tenantId,
+                                        @Param("merchantScoped") boolean merchantScoped,
+                                        @Param("merchantIds") java.util.Collection<UUID> merchantIds,
+                                        @Param("status") SettlementStatus status,
+                                        @Param("createdAt") Instant createdAt,
+                                        @Param("id") UUID id,
+                                        Pageable pageable);
+
+    /**
+     * Overview aggregates: one row {batch count (all statuses),
+     * sum of netPayablePaise over COMPLETED batches only}. Same
+     * merchant-scope flag + id set convention as the list queries.
+     */
+    @Query("select count(b), coalesce(sum(case when b.status = "
+         + "com.ledgerflow.domain.SettlementStatus.COMPLETED "
+         + "then b.netPayablePaise else 0 end), 0) "
+         + "from SettlementBatch b where b.tenantId = :tenantId "
+         + "and (:merchantScoped = false or b.merchant.id in :merchantIds)")
+    List<Object[]> aggregateCounts(@Param("tenantId") UUID tenantId,
+                                   @Param("merchantScoped") boolean merchantScoped,
+                                   @Param("merchantIds") java.util.Collection<UUID> merchantIds);
 }

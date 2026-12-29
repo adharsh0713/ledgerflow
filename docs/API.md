@@ -185,7 +185,13 @@ negative page is treated as 0; `size < 1` falls back to the default
 (20). The merchant ledger defaults to size 100 and returns
 `totalEntries` alongside the page; the settlement response caps
 `items` at 100 while `itemCount` stays the true total. The payments
-timeline additionally offers keyset pagination (see Payments above).
+timeline additionally offers keyset pagination (see Payments above),
+as do the settlement list and the reconciliation import list:
+newest first (`createdAt` desc, `id` desc),
+`{content, size, nextCursor}`, a missing `nextCursor` means the end,
+size clamped to 1..100 like the timeline, and an invalid cursor or
+status filter is a 400 in the standard error shape. Cursors are
+opaque; do not parse them.
 
 **Rate limiting.** Fixed-window, in-memory, per actor (session user
 or Basic-auth principal, falling back to client IP):
@@ -195,7 +201,7 @@ or Basic-auth principal, falling back to client IP):
 | Login | 5 failed attempts / 15 min + DB lock (`LoginRateLimiter`, Phase 1) |
 | Statement uploads (`POST /api/v1/reconciliation/imports`) | 10 / min |
 | Payment creates | 600 / min |
-| Expensive lists (`/payments`, `/payments/timeline`, ledger, exceptions, settlements, payouts, audit logs, merchants) | 1,200 / min |
+| Expensive lists (`/payments`, `/payments/timeline`, ledger, exceptions, settlements, payouts, audit logs, merchants, reconciliation imports list, overview aggregates) | 1,200 / min |
 
 Over the limit: **429** with code `RATE_LIMITED` and a `Retry-After`
 header in seconds. The limiter is per JVM instance; it is not shared
@@ -238,6 +244,19 @@ POST /api/v1/settlements          # OPERATOR, Idempotency-Key supported
 #         itemCount, items:[{paymentId, merchantReference, gross, fee, refund, net}],
 #         cutoffAt, cutoffTimezone:"Asia/Kolkata",
 #         cutoffPolicy:"PERIOD_END_23_59_59_ASIA_KOLKATA", createdAt}
+
+GET /api/v1/settlements?merchantId=..&status=COMPLETED&cursor=..&size=20
+     # any role, keyset list newest first (see Pagination). Rows are
+     # summaries without items: {id, batchRef, merchantId, status,
+     # grossAmountPaise, feeAmountPaise, refundAmountPaise,
+     # netPayablePaise, itemCount, periodStart, periodEnd, createdAt,
+     # payoutStatus, payoutAttemptCount}. payoutStatus is the LATEST
+     # payout attempt's status (PENDING/SUCCEEDED/FAILED) or "NONE"
+     # when no payout was attempted — a COMPLETED batch with
+     # payoutStatus NONE is built, not paid out. Merchant viewers see
+     # only their assigned merchants (same scoping as the payments
+     # list; an unassigned merchantId is a 404). status must name a
+     # SettlementStatus (PENDING/PROCESSED/COMPLETED/FAILED) or 400.
 
 GET /api/v1/settlements/{id}      # any role — {id} is the batch UUID or the batch reference (STL-...); unknown either way → 404
 
@@ -295,7 +314,15 @@ POST /api/v1/reconciliation/imports   # OPERATOR, multipart form, field "file"
 # replayed:true, same id. Exception rows are capped at 1,000 per
 # import; the excess is counted in suppressedExceptionCount.
 
-GET /api/v1/reconciliation/imports/{id}              # any role
+GET /api/v1/reconciliation/imports?status=COMPLETED&cursor=..&size=20
+     # keyset list newest first (see Pagination), same row shape as
+     # the detail read with replayed:false. Authorization matches the
+     # detail read: reconciliation.read is required, which merchant
+     # viewers do not hold — imports are tenant-level records with no
+     # merchant attribution, so a merchant viewer gets 403 here
+     # exactly as on GET /imports/{id}. status must be IN_PROGRESS,
+     # COMPLETED or FAILED, or 400.
+GET /api/v1/reconciliation/imports/{id}              # any role (reconciliation.read; merchant viewers 403)
 GET /api/v1/reconciliation/exceptions?status=OPEN&page=0&size=20
 POST /api/v1/reconciliation/exceptions/{id}/resolve  # OPERATOR only (auditor is read-only)
 {"resolutionNotes":"...","assignedTo":"operator"}    # -> status RESOLVED
@@ -306,6 +333,60 @@ POST /api/v1/reconciliation/exceptions/{id}/resolve  # OPERATOR only (auditor is
 # content type accepted); otherwise 415 UNSUPPORTED_MEDIA_TYPE.
 # Over 20 MB -> 413 UPLOAD_TOO_LARGE.
 ```
+
+## Overview aggregates
+```bash
+GET /api/v1/overview/aggregates?merchantId=..   # any role (reports.read)
+# -> 200 {asOf, currency:"INR", merchantId, totalPayments,
+#         createdCount, authorizedCount, capturedCount,
+#         partiallyRefundedCount,
+#         refundedCount, voidedCount, readyToSettleCount,
+#         readyToSettleNetPayablePaise, merchantPayableBalancePaise,
+#         openExceptions, settlementsCount,
+#         settlementsCompletedNetPaise, importsCount}
+```
+Server-side aggregates over the whole scope (five aggregate queries,
+no loaded rows) — the console overview no longer sums a loaded page.
+Scope is the caller's tenant, narrowed exactly as the payments list
+narrows: a merchant viewer is always restricted to their assigned
+merchants (combined when no `merchantId` is given; an unassigned
+`merchantId` is a 404; no assignment means all zeros), and
+`merchantId` echoes the requested merchant or `null`. An unknown
+`merchantId` for an operator/auditor yields zeros, matching the
+payments list's empty page. All money is integer paise.
+
+Definitions:
+- `totalPayments` and the `*Count` payment fields are **current-state**
+  counts: a captured-then-refunded payment counts under
+  `refundedCount`, not `capturedCount`. FAILED payments
+  count only in `totalPayments`.
+- **Ready to settle** = CAPTURED or PARTIALLY_REFUNDED with no
+  settlement batch yet (settlement eligibility without a period
+  cutoff; already-settled payments are excluded even though they are
+  still CAPTURED). `readyToSettleNetPayablePaise` sums each such
+  payment's `netPayablePaise`: captured − fee − (refunded − feeRefund),
+  where feeRefund is the 2% fee on the refunded total, rounded
+  half-up per payment.
+- `merchantPayableBalancePaise` is the **ledger** Merchant Payable
+  (account 2000) balance, credits minus debits, from the same SQL
+  aggregate as the merchant ledger read — what the ledger says is
+  owed, which falls as batches settle. Tenant-wide it is exactly the
+  sum of the per-merchant balances (manual-adjustment entries, keyed
+  by adjustment id, are excluded in both, as in the ledger read).
+- `settlementsCount` counts batches in every status;
+  `settlementsCompletedNetPaise` sums `netPayablePaise` over
+  COMPLETED batches only (a batch whose payout later succeeded stays
+  COMPLETED and stays counted — a historical batch total, not an
+  outstanding amount).
+- `openExceptions` counts OPEN reconciliation exceptions. When the
+  scope is narrowed to merchants, only exceptions whose payment
+  belongs to an in-scope merchant count; payment-less exceptions
+  (unmatched statement rows) are not attributable to a merchant.
+  Unscoped, every OPEN exception in the tenant counts.
+- `importsCount` counts statement imports in the tenant. Imports
+  carry no merchant, so a `merchantId` filter does not narrow it;
+  a merchant-scoped caller receives 0 because they hold no
+  `reconciliation.read` (same restriction as the import list/detail).
 
 ## Audit (Phase 5)
 ```bash
@@ -319,7 +400,7 @@ GET /api/v1/admin/tenants/{tenantId}/audit-events.csv             # AUDIT_EXPORT
 ## Status codes
 201 created, 200 ok, 202 accepted (refund awaiting approval),
 400 validation / no eligible payments / malformed
-statement / invalid timeline cursor, 401 unauthenticated, 403 wrong role,
+statement / invalid cursor or status filter on a list endpoint, 401 unauthenticated, 403 wrong role,
 404 not found (including unmatched `/api/v1/**` paths — fixed in
 Phase 5; they previously fell into the catch-all 500), 409 conflict (invalid transition, duplicate idempotency
 key with a different body, duplicate settlement, refund after settlement,

@@ -136,4 +136,42 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     boolean existsByTenantIdAndMerchantIdAndMerchantReference(
             UUID tenantId, UUID merchantId, String merchantReference);
+
+    /**
+     * overview aggregates: every payment figure in
+     * ONE aggregate query (no loaded rows, no N+1). One row:
+     * {totalPayments, createdCount, authorizedCount, capturedCount,
+     * partiallyRefundedCount, refundedCount, voidedCount,
+     * readyToSettleCount, readyToSettleNetPayablePaise}. The counts
+     * are CURRENT-state counts. Ready-to-settle is CAPTURED or
+     * PARTIALLY_REFUNDED with settlement_batch_id null (the same
+     * eligibility SettlementService uses, without a period cutoff);
+     * its net payable sums Payment.netPayablePaise() per payment:
+     * captured - fee - (refunded - feeRefund), where feeRefund is
+     * Money.feeRefundFor(refunded) = (refunded*2 + 50) / 100 with
+     * integer division — the native query spells that arithmetic out
+     * because JPQL division is floating-point. Merchant scope is a
+     * 0/1 flag + id set: flag 0 means every merchant in the tenant
+     * (the id set then holds one dummy id so the IN list is never
+     * empty); flag 1 restricts to exactly those merchants.
+     */
+    @Query(value = "select count(*), "
+                 + "count(*) filter (where status = 'CREATED'), "
+                 + "count(*) filter (where status = 'AUTHORIZED'), "
+                 + "count(*) filter (where status = 'CAPTURED'), "
+                 + "count(*) filter (where status = 'PARTIALLY_REFUNDED'), "
+                 + "count(*) filter (where status = 'REFUNDED'), "
+                 + "count(*) filter (where status = 'VOIDED'), "
+                 + "count(*) filter (where status in ('CAPTURED', 'PARTIALLY_REFUNDED') "
+                 + "                 and settlement_batch_id is null), "
+                 + "coalesce(sum(captured_paise - fee_paise "
+                 + "             - (refunded_paise - (refunded_paise * 2 + 50) / 100)) "
+                 + "         filter (where status in ('CAPTURED', 'PARTIALLY_REFUNDED') "
+                 + "                 and settlement_batch_id is null), 0) "
+                 + "from payments where tenant_id = :tenantId "
+                 + "and (:merchantScoped = 0 or merchant_id in (:merchantIds))",
+           nativeQuery = true)
+    List<Object[]> aggregateCounts(@Param("tenantId") UUID tenantId,
+                                   @Param("merchantScoped") int merchantScoped,
+                                   @Param("merchantIds") java.util.Collection<UUID> merchantIds);
 }

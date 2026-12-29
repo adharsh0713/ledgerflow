@@ -60,6 +60,7 @@ class SettlementServiceTest {
         TenantContextResolver resolver = mock(TenantContextResolver.class);
         when(resolver.resolveTenantId()).thenReturn(TENANT_ID);
         return new SettlementService(batches,
+            mock(com.ledgerflow.repository.PayoutAttemptRepository.class),
             mock(PaymentRepository.class), mock(MerchantRepository.class),
             mock(MerchantService.class), mock(LedgerService.class),
             mock(IdempotencyService.class), mock(AuditService.class),

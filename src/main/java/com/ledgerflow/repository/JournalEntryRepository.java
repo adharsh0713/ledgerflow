@@ -65,6 +65,36 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
     long merchantPayableBalance(@Param("tenantId") UUID tenantId,
                                 @Param("merchantId") UUID merchantId);
 
+    /**
+     * the merchantPayableBalance aggregate
+     * generalised to a merchant set (a merchant viewer's assigned
+     * merchants) or the whole tenant (flag 0). Identical semantics to
+     * {@link #merchantPayableBalance}: Merchant Payable (2000)
+     * credits minus debits on entries keyed by a payment id or a
+     * settlement batch id of an in-scope merchant. With flag 0 the
+     * tenant total is therefore exactly the sum of the per-merchant
+     * balances; manual-adjustment entries (keyed by adjustment id,
+     * not attributable to a merchant in the existing ledger view) are
+     * excluded in both, as they already are per merchant. Flag 1
+     * restricts to the given merchants; the id set is never empty
+     * (one dummy id when flag 0) so the IN lists stay valid.
+     */
+    @Query(value = "select coalesce(sum(l.credit_paise - l.debit_paise), 0) "
+                 + "from journal_entry_lines l "
+                 + "join journal_entries e on e.id = l.journal_entry_id "
+                 + "join ledger_accounts a on a.id = l.ledger_account_id and a.code = '2000' "
+                 + "where e.tenant_id = :tenantId "
+                 + "and (exists (select 1 from payments p where p.id = e.business_ref::uuid "
+                 + "              and p.tenant_id = :tenantId "
+                 + "              and (:merchantScoped = 0 or p.merchant_id in (:merchantIds))) "
+                 + "   or exists (select 1 from settlement_batches b where b.id = e.business_ref::uuid "
+                 + "              and b.tenant_id = :tenantId "
+                 + "              and (:merchantScoped = 0 or b.merchant_id in (:merchantIds))))",
+           nativeQuery = true)
+    long merchantPayableBalanceScoped(@Param("tenantId") UUID tenantId,
+                                      @Param("merchantScoped") int merchantScoped,
+                                      @Param("merchantIds") java.util.Collection<UUID> merchantIds);
+
     /** Independent balance verification: sum of debits / credits per account. */
     @Query(value = "select a.code, coalesce(sum(l.debit_paise),0) as debits, "
                  + "coalesce(sum(l.credit_paise),0) as credits "

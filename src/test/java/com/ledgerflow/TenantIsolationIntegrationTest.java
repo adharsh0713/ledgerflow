@@ -395,6 +395,28 @@ class TenantIsolationIntegrationTest {
             .anyMatch(e -> "MEMBER_ROLE_CHANGED".equals(e.action())));
     }
 
+    @Test
+    void platformCreateTenantWorksUnderNoTenantContext() {
+        // Platform caller: no tenant context (GUC = ''). Tenant creation
+        // writes RLS tables (ledger_accounts, audit_logs) for the NEW
+        // tenant, so it must pin the GUC transaction-locally or the
+        // WITH CHECK policy rejects the inserts under a NOBYPASSRLS role.
+        SecurityContextHolder.clearContext();
+        TenantContextHolder.setNoTenant();
+        String slug = "created-" + UUID.randomUUID().toString().substring(0, 8);
+        var created = adminService.createTenant(slug, "Created Workspace",
+            "Asia/Kolkata", null);
+        TenantContextHolder.set(created.id());
+        Integer accounts = jdbc.queryForObject(
+            "SELECT count(*) FROM ledger_accounts WHERE tenant_id = ?",
+            Integer.class, created.id());
+        assertEquals(4, accounts, "new tenant gets its chart of accounts");
+        Integer audits = jdbc.queryForObject(
+            "SELECT count(*) FROM audit_logs WHERE tenant_id = ? AND action = 'TENANT_CREATED'",
+            Integer.class, created.id());
+        assertEquals(1, audits);
+    }
+
     // ------------------------------------- list/aggregates
     /**
      * Settlement/import lists + overview aggregates against real

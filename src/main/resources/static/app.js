@@ -124,6 +124,7 @@
     PARTIALLY_REFUNDED: 'Partially refunded', REFUNDED: 'Refunded', VOIDED: 'Voided',
     FAILED: 'Failed', COMPLETED: 'Completed', OPEN: 'Open', RESOLVED: 'Resolved',
     PENDING: 'Pending', SUCCEEDED: 'Succeeded', APPROVED: 'Approved', REJECTED: 'Rejected',
+    IN_PROGRESS: 'In progress', PROCESSED: 'Processed', NONE: 'None',
     ACTIVE: 'Active', SUSPENDED: 'Suspended', DISABLED: 'Disabled', REVOKED: 'Revoked',
     TENANT_OWNER: 'Tenant owner', TENANT_ADMIN: 'Tenant admin',
     OPERATIONS_MANAGER: 'Operations manager', OPERATIONS_OPERATOR: 'Operations operator',
@@ -471,6 +472,7 @@
       PARTIALLY_REFUNDED: 'chip-amber', REFUNDED: 'chip-purple', VOIDED: 'chip-gray',
       FAILED: 'chip-red', COMPLETED: 'chip-green', OPEN: 'chip-red', RESOLVED: 'chip-green',
       PENDING: 'chip-amber', SUCCEEDED: 'chip-green', APPROVED: 'chip-green', REJECTED: 'chip-red',
+      IN_PROGRESS: 'chip-amber', PROCESSED: 'chip-blue', NONE: 'chip-gray',
       ACTIVE: 'chip-green', SUSPENDED: 'chip-amber', DISABLED: 'chip-gray', REVOKED: 'chip-gray'
     };
     return '<span class="chip ' + (map[status] || 'chip-gray') + '">' + esc(labelFor(status)) + '</span>';
@@ -493,13 +495,36 @@
 
   function tableHtml(headers, rows) {
     return '<div class="table-wrap"><table><thead><tr>' +
-      headers.map(function (h) { return '<th scope="col"' + (h === 'Amount' || h === 'Gross' || h === 'Fee' || h === 'Net' || h === 'Debit' || h === 'Credit' || h === 'Captured' || h === 'Refunded' || h === 'Net payable' || h === 'Threshold' ? ' class="num"' : '') + '>' + esc(h) + '</th>'; }).join('') +
+      headers.map(function (h) { return '<th scope="col"' + (h === 'Amount' || h === 'Gross' || h === 'Fee' || h === 'Refund' || h === 'Net' || h === 'Debit' || h === 'Credit' || h === 'Captured' || h === 'Refunded' || h === 'Net payable' || h === 'Threshold' || h === 'Items' || h === 'Rows' || h === 'Matched' || h === 'Exceptions' || h === 'Suppressed' || h === 'Payments' ? ' class="num"' : '') + '>' + esc(h) + '</th>'; }).join('') +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
   function statCard(label, value, sub) {
     return '<div class="stat-card"><p class="stat-label">' + esc(label) + '</p><p class="stat-value">' +
       esc(value) + '</p><p class="stat-sub">' + esc(sub) + '</p></div>';
+  }
+
+  /* List/aggregate endpoints may not exist on an older backend.
+     A 404 there is a capability signal, not a failure to alarm about:
+     fall back to the previous behaviour and label it honestly. Any
+     other error is a real failure and gets did-money-move copy. */
+  function isNotFound(err) {
+    return !!(err && err.status === 404);
+  }
+
+  /* Loading placeholder in the same language as the boot skeleton. */
+  function skeletonHtml(label) {
+    return '<div class="skeleton list-skeleton" role="status" aria-label="' + esc(label) + '">' +
+      '<div class="skeleton-bar short" aria-hidden="true"></div>' +
+      '<div class="ruled" aria-hidden="true"><div></div><div></div><div></div><div></div></div>' +
+      '<p class="caption-2 muted">' + esc(label) + '</p></div>';
+  }
+
+  /* Wrap a promise so parallel loads can fail independently: one
+     endpoint being absent must not blank the rest of the section. */
+  function settle(promise) {
+    return promise.then(function (value) { return { ok: true, value: value }; })
+      .catch(function (err) { return { ok: false, error: err }; });
   }
 
   /* ---------- merchants: API only, server-scoped ---------- */
@@ -545,6 +570,12 @@
     var filter = document.getElementById('p-filter-merchant');
     if (filter) {
       filter.innerHTML = '<option value="">All merchants</option>' + options;
+    }
+    var settlementFilter = document.getElementById('s-filter-merchant');
+    if (settlementFilter) {
+      var previous = settlementFilter.value;
+      settlementFilter.innerHTML = '<option value="">All merchants</option>' + options;
+      if (previous) settlementFilter.value = previous;
     }
     var picker = document.getElementById('picker-merchant');
     if (picker) {
@@ -1174,12 +1205,18 @@
   sectionLoaders.overview = function () {
     var cards = document.getElementById('overview-cards');
     var recent = document.getElementById('overview-recent');
+    var queue = document.getElementById('overview-queue');
+    var asOf = document.getElementById('overview-asof');
+    var breakdown = document.getElementById('overview-breakdown');
     var picker = document.getElementById('merchant-picker');
     var title = document.getElementById('overview-title');
     if (isMerchantViewer()) {
       var assigned = assignedMerchantIds();
       if (!assigned.length) {
         if (picker) picker.hidden = true;
+        if (asOf) asOf.textContent = '';
+        if (queue) queue.innerHTML = '';
+        if (breakdown) breakdown.innerHTML = '';
         cards.innerHTML = emptyState('No merchants assigned', 'Ask your workspace admin to assign a merchant to you.');
         recent.innerHTML = '';
         return;
@@ -1187,6 +1224,9 @@
       if (assigned.length > 1 && !viewedMerchantId) {
         if (picker) picker.hidden = false;
         if (title) title.textContent = 'Overview';
+        if (asOf) asOf.textContent = '';
+        if (queue) queue.innerHTML = '';
+        if (breakdown) breakdown.innerHTML = '';
         cards.innerHTML = '';
         recent.innerHTML = '';
         return;
@@ -1197,66 +1237,170 @@
       if (picker) picker.hidden = true;
       if (title) title.textContent = 'Overview';
     }
-    cards.innerHTML = '<div class="stat-card"><p class="stat-label">Loading</p><p class="stat-value">…</p></div>';
+    if (asOf) asOf.textContent = '';
+    if (queue) queue.innerHTML = skeletonHtml('Loading overview…');
+    if (breakdown) breakdown.innerHTML = '';
+    cards.innerHTML = '';
     recent.innerHTML = '';
     var scoped = isMerchantViewer() && viewedMerchantId;
     var paymentsQuery = scoped
-      ? '/payments?merchantId=' + viewedMerchantId + '&page=0&size=100'
+      ? '/payments?merchantId=' + encodeURIComponent(viewedMerchantId) + '&page=0&size=100'
       : '/payments?page=0&size=100';
+    var aggregatesQuery = '/overview/aggregates' +
+      (scoped ? '?merchantId=' + encodeURIComponent(viewedMerchantId) : '');
     Promise.all([
-      api(paymentsQuery),
-      hasPerm('exceptions.read') ? api('/reconciliation/exceptions?status=OPEN&size=1') : Promise.resolve({ totalElements: 0 })
+      settle(api(aggregatesQuery)),
+      settle(api(paymentsQuery)),
+      settle(hasPerm('exceptions.read')
+        ? api('/reconciliation/exceptions?status=OPEN&size=1')
+        : Promise.resolve({ totalElements: 0 }))
     ]).then(function (results) {
-      var payments = results[0].content || [];
-      var openTotal = results[1].totalElements || 0;
-      var settled = payments.filter(function (p) {
-        return ['CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED'].indexOf(p.status) !== -1;
-      });
-      var captured = settled.reduce(function (sum, p) { return sum + (p.capturedPaise || 0); }, 0);
-      var refunded = payments.reduce(function (sum, p) { return sum + (p.refundedPaise || 0); }, 0);
-      var payable = settled.reduce(function (sum, p) { return sum + (p.netPayablePaise || 0); }, 0);
-      var readyToSettle = payments.filter(function (p) {
-        return (p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED') && !p.settlementBatchId;
-      }).length;
-      var queue = document.getElementById('overview-queue');
-      var awaiting = payments.filter(function (p) { return p.status === 'CREATED' || p.status === 'AUTHORIZED'; }).length;
-      if (queue) {
-        queue.innerHTML = '<div class="queue-grid">' +
-          '<button type="button" class="queue-card" data-goto="exceptions"><p class="stat-label">Open exceptions</p><p class="stat-value">' + openTotal + '</p><p class="stat-sub">Waiting in Exceptions. Open the queue.</p></button>' +
-          '<button type="button" class="queue-card" data-goto="payments"><p class="stat-label">Payments awaiting capture</p><p class="stat-value">' + awaiting + '</p><p class="stat-sub">Created or authorized, in the latest ' + payments.length + ' payments loaded.</p></button>' +
-          '<button type="button" class="queue-card" data-goto="settlements"><p class="stat-label">Captured, ready to settle</p><p class="stat-value">' + readyToSettle + '</p><p class="stat-sub">Captured and not in a settlement batch yet, in the latest ' + payments.length + ' payments loaded. Preview a settlement.</p></button>' +
-          '</div>';
-        queue.querySelectorAll('[data-goto]').forEach(function (btn) {
-          btn.addEventListener('click', function () { showSection(btn.dataset.goto, { focus: true }); });
-        });
-      }
-      if (scoped) {
-        cards.innerHTML =
-          statCard('Captured amount', rupees(captured), 'In the latest ' + payments.length + ' payments loaded') +
-          statCard('Refunded amount', rupees(refunded), 'In the latest ' + payments.length + ' payments loaded') +
-          statCard('Net payable in latest payments', rupees(payable), 'After fees and refunds. The ledger statement holds the posted balance.') +
-          statCard('Payments loaded', payments.length, 'Latest first, up to 100');
+      var aggregates = results[0];
+      var paymentsResult = results[1];
+      var payments = paymentsResult.ok ? (paymentsResult.value.content || []) : null;
+      var openTotal = results[2].ok ? (results[2].value.totalElements || 0) : 0;
+      if (aggregates.ok && aggregates.value) {
+        renderOverviewAggregates(aggregates.value, scoped);
+      } else if (payments) {
+        renderOverviewFallback(payments, openTotal, scoped);
+        if (!isNotFound(aggregates.error)) {
+          showError('Server totals could not be loaded, so no server totals are shown. ' +
+            'Nothing was changed and no money moved by this read. The figures below cover ' +
+            'only the latest 100 loaded payments. (' +
+            ((aggregates.error && aggregates.error.message) || 'Request failed.') + ')');
+        }
       } else {
-        cards.innerHTML =
-          statCard('Merchants loaded', merchantList().length, 'Up to 100 loaded from the server') +
-          statCard('Payments loaded', payments.length, settled.length + ' captured or refunded among them') +
-          statCard('Captured volume', rupees(captured), 'Gross, in the latest ' + payments.length + ' payments') +
-          statCard('Net payable in latest payments', rupees(payable), 'After fees and refunds, not a ledger balance. ' + openTotal + ' open exceptions');
+        if (queue) queue.innerHTML = '';
+        cards.innerHTML = emptyState('Overview could not be loaded',
+          'No totals are shown rather than guessed ones. Refresh to try again.');
+        showError((paymentsResult.error && paymentsResult.error.message) || 'Overview could not be loaded.');
       }
-      if (!payments.length) {
-        recent.innerHTML = emptyState('No payments yet', 'Create a payment in the Payments section to see it here.');
-        return;
-      }
-      recent.innerHTML = '<p class="list-meta">Showing ' + Math.min(8, payments.length) + ' of the latest ' + payments.length + ' payments loaded. These are not account totals.</p>' + tableHtml(
-        ['Reference', 'Merchant', 'Status', 'Amount', 'Captured', 'Fee'],
-        payments.slice(0, 8).map(function (p) {
-          return '<tr><td>' + refHtml(p.merchantReference) + '</td><td>' + esc(merchantName(p.merchantId)) +
-            '</td><td>' + statusChip(p.status) + '</td><td class="num">' + rupees(p.amountPaise) +
-            '</td><td class="num">' + rupees(p.capturedPaise) + '</td><td class="num">' + rupees(p.feePaise) + '</td></tr>';
-        }).join('')
-      );
-    }).catch(function (err) { showError(err.message); });
+      renderOverviewRecent(payments, paymentsResult);
+    });
   };
+
+  function bindOverviewQueue(queue) {
+    if (!queue) return;
+    queue.querySelectorAll('[data-goto]').forEach(function (btn) {
+      btn.addEventListener('click', function () { showSection(btn.dataset.goto, { focus: true }); });
+    });
+  }
+
+  /* Server aggregates are the headline numbers: real totals with an
+     as-of time, not sums over whichever payments happen to be loaded. */
+  function renderOverviewAggregates(agg, scoped) {
+    var cards = document.getElementById('overview-cards');
+    var queue = document.getElementById('overview-queue');
+    var asOf = document.getElementById('overview-asof');
+    var breakdown = document.getElementById('overview-breakdown');
+    var scopeLabel = agg.merchantId
+      ? merchantName(agg.merchantId)
+      : (scoped ? merchantName(viewedMerchantId) : 'all merchants in this workspace');
+    if (asOf) {
+      asOf.textContent = 'As of ' + fmtDateTime(agg.asOf) + ' · Server totals for ' + scopeLabel +
+        (agg.currency ? ' · ' + agg.currency : '') + '.';
+    }
+    var payable = Number(agg.merchantPayableBalancePaise || 0);
+    if (queue) {
+      queue.innerHTML = '<div class="queue-grid">' +
+        '<button type="button" class="queue-card" data-goto="exceptions"><p class="stat-label">Open exceptions</p><p class="stat-value">' + (agg.openExceptions || 0) + '</p><p class="stat-sub">Waiting in Exceptions. Open the queue.</p></button>' +
+        '<button type="button" class="queue-card" data-goto="payments"><p class="stat-label">Created or authorized, awaiting capture</p><p class="stat-value">' + ((agg.createdCount || 0) + (agg.authorizedCount || 0)) + '</p><p class="stat-sub">' + (agg.createdCount || 0) + ' created, ' + (agg.authorizedCount || 0) + ' authorized holds. Nothing has posted for these yet; capture posts the entry.</p></button>' +
+        '<button type="button" class="queue-card" data-goto="settlements"><p class="stat-label">Captured, ready to settle</p><p class="stat-value">' + (agg.readyToSettleCount || 0) + '</p><p class="stat-sub">Net ' + rupees(agg.readyToSettleNetPayablePaise) + ' after fees and refunds, not in a settlement batch yet. Preview a settlement.</p></button>' +
+        '</div>';
+      bindOverviewQueue(queue);
+    }
+    cards.innerHTML =
+      statCard('Merchant payable balance', rupees(payable),
+        payable < 0
+          ? 'Posted ledger balance: refunds and debits exceed credits, so this amount is owed back in the simulation. Payout is separate.'
+          : 'Posted ledger balance owed to the merchant in the simulation. Payout is separate.') +
+      statCard('Total payments', agg.totalPayments || 0,
+        'All payments in scope, by state below') +
+      statCard('In completed settlements', rupees(agg.settlementsCompletedNetPaise),
+        'Net payable across ' + (agg.settlementsCount || 0) + ' settlement batches. Completed does not mean paid out.') +
+      statCard('Statement imports', agg.importsCount || 0,
+        (agg.openExceptions || 0) + ' open exceptions from reconciliation');
+    if (breakdown) {
+      var states = [
+        ['Created', agg.createdCount], ['Authorized', agg.authorizedCount], ['Captured', agg.capturedCount],
+        ['Partially refunded', agg.partiallyRefundedCount], ['Refunded', agg.refundedCount],
+        ['Voided', agg.voidedCount]
+      ];
+      breakdown.innerHTML = '<h3 class="title-2 section-sub">Payments by state</h3>' +
+        '<p class="list-meta">Server counts as of ' + esc(fmtDateTime(agg.asOf)) +
+        '. Captured and partially refunded payments have posted to the ledger; authorized ones have not. Settled payments are counted in their payment state, and payout is separate.</p>' +
+        tableHtml(['State', 'Payments'], states.map(function (row) {
+          return '<tr><td>' + esc(row[0]) + '</td><td class="num">' + (row[1] || 0) + '</td></tr>';
+        }).join(''));
+    }
+  }
+
+  /* Older backend without aggregates: the previous latest-100 sums,
+     labelled as exactly that and never presented as account totals. */
+  function renderOverviewFallback(payments, openTotal, scoped) {
+    var cards = document.getElementById('overview-cards');
+    var queue = document.getElementById('overview-queue');
+    var asOf = document.getElementById('overview-asof');
+    var breakdown = document.getElementById('overview-breakdown');
+    if (asOf) {
+      asOf.textContent = 'Server totals are unavailable on this backend, so the figures below ' +
+        'cover only the latest 100 loaded payments (' + payments.length + ' loaded). They are not account totals.';
+    }
+    if (breakdown) breakdown.innerHTML = '';
+    var settled = payments.filter(function (p) {
+      return ['CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED'].indexOf(p.status) !== -1;
+    });
+    var captured = settled.reduce(function (sum, p) { return sum + (p.capturedPaise || 0); }, 0);
+    var refunded = payments.reduce(function (sum, p) { return sum + (p.refundedPaise || 0); }, 0);
+    var payable = settled.reduce(function (sum, p) { return sum + (p.netPayablePaise || 0); }, 0);
+    var readyToSettle = payments.filter(function (p) {
+      return (p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED') && !p.settlementBatchId;
+    }).length;
+    var awaiting = payments.filter(function (p) { return p.status === 'CREATED' || p.status === 'AUTHORIZED'; }).length;
+    if (queue) {
+      queue.innerHTML = '<div class="queue-grid">' +
+        '<button type="button" class="queue-card" data-goto="exceptions"><p class="stat-label">Open exceptions</p><p class="stat-value">' + openTotal + '</p><p class="stat-sub">Waiting in Exceptions. Open the queue.</p></button>' +
+        '<button type="button" class="queue-card" data-goto="payments"><p class="stat-label">Payments awaiting capture</p><p class="stat-value">' + awaiting + '</p><p class="stat-sub">Created or authorized, in the latest ' + payments.length + ' payments loaded.</p></button>' +
+        '<button type="button" class="queue-card" data-goto="settlements"><p class="stat-label">Captured, ready to settle</p><p class="stat-value">' + readyToSettle + '</p><p class="stat-sub">Captured and not in a settlement batch yet, in the latest ' + payments.length + ' payments loaded. Preview a settlement.</p></button>' +
+        '</div>';
+      bindOverviewQueue(queue);
+    }
+    if (scoped) {
+      cards.innerHTML =
+        statCard('Captured amount', rupees(captured), 'In the latest ' + payments.length + ' payments loaded') +
+        statCard('Refunded amount', rupees(refunded), 'In the latest ' + payments.length + ' payments loaded') +
+        statCard('Net payable in latest payments', rupees(payable), 'After fees and refunds. The ledger statement holds the posted balance.') +
+        statCard('Payments loaded', payments.length, 'Latest first, up to 100');
+    } else {
+      cards.innerHTML =
+        statCard('Merchants loaded', merchantList().length, 'Up to 100 loaded from the server') +
+        statCard('Payments loaded', payments.length, settled.length + ' captured or refunded among them') +
+        statCard('Captured volume', rupees(captured), 'Gross, in the latest ' + payments.length + ' payments') +
+        statCard('Net payable in latest payments', rupees(payable), 'After fees and refunds, not a ledger balance. ' + openTotal + ' open exceptions');
+    }
+  }
+
+  function renderOverviewRecent(payments, paymentsResult) {
+    var recent = document.getElementById('overview-recent');
+    if (!recent) return;
+    if (!payments) {
+      recent.innerHTML = emptyState('Latest payments could not be loaded',
+        ((paymentsResult && paymentsResult.error && paymentsResult.error.message) || 'Refresh to try again.'));
+      return;
+    }
+    if (!payments.length) {
+      recent.innerHTML = emptyState('No payments yet', 'Create a payment in the Payments section to see it here.');
+      return;
+    }
+    recent.innerHTML = '<p class="list-meta">Showing ' + Math.min(8, payments.length) + ' of the latest ' + payments.length + ' payments loaded. These are not account totals.</p>' + tableHtml(
+      ['Reference', 'Merchant', 'Status', 'Amount', 'Captured', 'Fee'],
+      payments.slice(0, 8).map(function (p) {
+        return '<tr><td>' + refHtml(p.merchantReference) + '</td><td>' + esc(merchantName(p.merchantId)) +
+          '</td><td>' + statusChip(p.status) + '</td><td class="num">' + rupees(p.amountPaise) +
+          '</td><td class="num">' + rupees(p.capturedPaise) + '</td><td class="num">' + rupees(-(p.feePaise || 0)) + '</td></tr>';
+      }).join('')
+    );
+  }
 
   /* ---------- merchants ---------- */
 
@@ -1427,7 +1571,137 @@
     fillMerchantSelects();
     var form = document.querySelector('#section-settlements .write-only');
     if (form) form.hidden = !hasPerm('settlements.create');
+    var wrap = document.getElementById('s-filter-merchant-wrap');
+    if (wrap) wrap.hidden = isMerchantViewer();
+    loadSettlements(true);
   };
+
+  var settlementListState = { items: [], nextCursor: null, loading: false };
+
+  function settlementStateLine(s) {
+    if (s.status === 'COMPLETED') return 'Batch built and payments marked settled. Not paid out by this status alone.';
+    if (s.status === 'FAILED') return 'Terminal. No payout was made from this batch.';
+    return 'Not completed yet. Nothing has been paid out.';
+  }
+
+  /* Payout is a separate step from a completed batch, so it gets its
+     own words on the row instead of hiding behind the status chip. */
+  function payoutLine(s) {
+    var attempts = Number(s.payoutAttemptCount || 0);
+    var attemptText = attempts ? ' · ' + attempts + (attempts === 1 ? ' attempt' : ' attempts') : '';
+    if (!s.payoutStatus || s.payoutStatus === 'NONE') return 'No payout attempt yet';
+    if (s.payoutStatus === 'SUCCEEDED') return 'Payout succeeded (simulated)' + attemptText;
+    if (s.payoutStatus === 'FAILED') return 'Last payout attempt failed; nothing paid out' + attemptText;
+    if (s.payoutStatus === 'PENDING') return 'Payout attempt pending' + attemptText;
+    return 'Payout: ' + labelFor(s.payoutStatus).toLowerCase() + attemptText;
+  }
+
+  function renderSettlementList() {
+    var box = document.getElementById('settlement-list');
+    if (!box) return;
+    var items = settlementListState.items;
+    if (!items.length) {
+      var status = document.getElementById('s-filter-status');
+      var merchant = document.getElementById('s-filter-merchant');
+      var filtered = (status && status.value) || (!isMerchantViewer() && merchant && merchant.value);
+      box.innerHTML = emptyState(filtered ? 'No settlements match' : 'No settlements yet',
+        filtered
+          ? 'Try a different status or merchant filter.'
+          : 'Preview a settlement below, then build it. Built batches will appear here, newest first.');
+      return;
+    }
+    box.innerHTML = '<p class="list-meta">Showing ' + items.length + ' settlement' +
+      (items.length === 1 ? '' : 's') + ', newest first. Fee and refund lines are signed deductions: gross less fees less refunds is the net payable.</p>' +
+      tableHtml(['Batch', 'Status and payout', 'Gross', 'Fee', 'Refund', 'Net payable', 'Items', 'Period', ''],
+        items.map(function (s) {
+          return '<tr class="row-clickable" data-settlement-row="' + esc(s.id) + '">' +
+            '<td>' + refHtml(s.batchRef) +
+            '<span class="state-detail">' + esc(merchantName(s.merchantId)) + '</span></td>' +
+            '<td>' + statusChip(s.status) + '<span class="state-detail">' + esc(settlementStateLine(s)) + '</span>' +
+            '<span class="state-detail">Payout: ' + esc(payoutLine(s)) + '</span></td>' +
+            '<td class="num">' + rupees(s.grossAmountPaise) + '</td>' +
+            '<td class="num">' + rupees(-(s.feeAmountPaise || 0)) + '</td>' +
+            '<td class="num">' + rupees(-(s.refundAmountPaise || 0)) + '</td>' +
+            '<td class="num">' + rupees(s.netPayablePaise) + '</td>' +
+            '<td class="num">' + (s.itemCount || 0) + '</td>' +
+            '<td>' + esc(fmtDate(s.periodStart)) + ' to ' + esc(fmtDate(s.periodEnd)) +
+            '<span class="state-detail">Built ' + esc(fmtDateTime(s.createdAt)) + '</span></td>' +
+            '<td><button class="btn btn-secondary btn-sm" type="button" data-settlement-open="' + esc(s.id) + '">Open</button></td></tr>';
+        }).join('')) +
+      (settlementListState.nextCursor
+        ? '<div class="load-more-row"><button class="btn btn-secondary" type="button" id="settlement-load-more">Load more settlements</button></div>'
+        : '');
+    var more = document.getElementById('settlement-load-more');
+    if (more) more.addEventListener('click', function () { loadSettlements(false); });
+  }
+
+  function loadSettlements(reset) {
+    var box = document.getElementById('settlement-list');
+    if (!box || settlementListState.loading) return;
+    if (reset) {
+      settlementListState.items = [];
+      settlementListState.nextCursor = null;
+      box.innerHTML = skeletonHtml('Loading settlements…');
+    }
+    var statusEl = document.getElementById('s-filter-status');
+    var merchantEl = document.getElementById('s-filter-merchant');
+    if (statusEl) statusEl.disabled = false;
+    if (merchantEl) merchantEl.disabled = false;
+    var params = new URLSearchParams();
+    params.set('size', '20');
+    if (statusEl && statusEl.value) params.set('status', statusEl.value);
+    var merchantId = isMerchantViewer() ? viewedMerchantId : (merchantEl ? merchantEl.value : '');
+    if (merchantId) params.set('merchantId', merchantId);
+    if (!reset && settlementListState.nextCursor) params.set('cursor', settlementListState.nextCursor);
+    var moreBtn = document.getElementById('settlement-load-more');
+    if (moreBtn) setBusy(moreBtn, true, 'Loading…');
+    settlementListState.loading = true;
+    var merchantsReady = apiMerchants ? Promise.resolve() : fetchMerchants();
+    Promise.all([settle(api('/settlements?' + params.toString())), merchantsReady])
+      .then(function (results) {
+        var result = results[0];
+        settlementListState.loading = false;
+        if (!result.ok) {
+          if (isNotFound(result.error)) {
+            settlementListState.items = [];
+            settlementListState.nextCursor = null;
+            if (statusEl) statusEl.disabled = true;
+            if (merchantEl) merchantEl.disabled = true;
+            box.innerHTML = emptyState('Settlement list unavailable on this backend',
+              'This backend has no settlement list yet, so batches cannot be browsed here. ' +
+              'Use the reference lookup below with a full settlement ID or batch reference.');
+          } else if (reset) {
+            box.innerHTML = emptyState('Settlements could not be loaded',
+              'No money moved and nothing changed by this read. Refresh to try again, or use the reference lookup below. (' +
+              ((result.error && result.error.message) || 'Request failed.') + ')');
+            showError('Settlements could not be loaded. No money moved and nothing changed by this read. ' +
+              'Refresh to try again, or use the reference lookup below. (' +
+              ((result.error && result.error.message) || 'Request failed.') + ')');
+          } else {
+            renderSettlementList();
+            showError('More settlements could not be loaded. The settlements already shown are unchanged and no money moved. (' +
+              ((result.error && result.error.message) || 'Request failed.') + ')');
+          }
+          return;
+        }
+        var page = result.value || {};
+        var content = page.content || [];
+        settlementListState.items = reset ? content : settlementListState.items.concat(content);
+        settlementListState.nextCursor = page.nextCursor || null;
+        renderSettlementList();
+      });
+  }
+
+  /* One detail path for the list, the lookup form and recovery copy. */
+  function lookupSettlement(id) {
+    return api('/settlements/' + encodeURIComponent(id))
+      .then(function (settlement) {
+        renderSettlement(settlement);
+        document.getElementById('settlement-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return settlement;
+      })
+      .catch(function (err) { showError(err.message); });
+  }
 
   function waterfallHtml(gross, fees, refunds, net) {
     return '<div class="waterfall">' +
@@ -1556,8 +1830,11 @@
               : 'Simulated payout attempt ' + a.attemptNumber + ' failed, so no payout posted and no money moved. The settlement stays completed; trigger a new attempt to retry.',
               document.getElementById('settlement-view'));
             return api('/settlements/' + encodeURIComponent(batch.id));
-          }).then(renderSettlement)
-            .catch(function (err) { moneyError(err, 'Reload this settlement and check the payout attempts list.'); })
+          }).then(function (settlement) {
+            renderSettlement(settlement);
+            loadSettlements(true);
+          })
+            .catch(function (err) { moneyError(err, 'Check the settlements list above for this batch payout status, then open it from the list and check the payout attempts before triggering another attempt.'); loadSettlements(true); })
             .finally(function () { setBusy(btn, false); });
           });
         });
@@ -1574,9 +1851,10 @@
             api('/settlements/' + encodeURIComponent(batch.id) + '/payouts/abandon', { method: 'POST', json: {} })
               .then(function (s) {
                 renderSettlement(s);
+                loadSettlements(true);
                 showNote('Payout abandoned. Settlement ' + s.batchRef + ' is failed and terminal; no simulated payout was made and no further attempts are accepted.', document.getElementById('settlement-view'));
               })
-              .catch(function (err) { showError(err.message); })
+              .catch(function (err) { moneyError(err, 'Check the settlements list above: if this batch now shows Failed, the abandon recorded and no payout was made.'); loadSettlements(true); })
               .finally(function () { setBusy(abandonBtn, false); });
           });
         });
@@ -1586,13 +1864,129 @@
 
   /* ---------- reconcile ---------- */
 
+  sectionLoaders.reconcile = function () {
+    var form = document.querySelector('#section-reconcile .write-only');
+    if (form) form.hidden = !hasPerm('reconciliation.import');
+    loadImports(true);
+  };
+
+  var importListState = { items: [], nextCursor: null, loading: false };
+
+  function importStateLine(imp) {
+    if (imp.status === 'COMPLETED') return 'Matching finished. Importing posted no entries.';
+    if (imp.status === 'IN_PROGRESS') return 'Still processing; counts may change. Nothing has posted.';
+    if (imp.status === 'FAILED') return 'Import did not finish. Importing posts no entries.';
+    return 'Importing posts no entries and moves no money.';
+  }
+
+  function renderImportList() {
+    var box = document.getElementById('import-list');
+    if (!box) return;
+    var items = importListState.items;
+    if (!items.length) {
+      var status = document.getElementById('imp-filter-status');
+      var filtered = status && status.value;
+      box.innerHTML = emptyState(filtered ? 'No imports match' : 'No statement imports yet',
+        filtered
+          ? 'Try a different status filter.'
+          : 'Import a bank statement below. Imports will appear here, newest first.');
+      return;
+    }
+    box.innerHTML = '<p class="list-meta">Showing ' + items.length + ' import' +
+      (items.length === 1 ? '' : 's') + ', newest first. Matched rows need no action; exceptions wait in the Exceptions queue.</p>' +
+      tableHtml(['File', 'Status', 'Rows', 'Matched', 'Exceptions', 'Suppressed', 'Imported', ''],
+        items.map(function (imp) {
+          var rows = imp.processedRows != null
+            ? imp.processedRows + ' of ' + (imp.totalRows || 0)
+            : String(imp.totalRows || 0);
+          return '<tr class="row-clickable" data-import-row="' + esc(imp.id) + '">' +
+            '<td>' + esc(imp.fileName || 'Statement file') +
+            '<span class="state-detail">Import ' + refHtml(imp.id, shortId(imp.id) + '…') + '</span>' +
+            (imp.replayed ? '<span class="state-detail">Replayed file; no duplicates were added.</span>' : '') + '</td>' +
+            '<td>' + statusChip(imp.status) + '<span class="state-detail">' + esc(importStateLine(imp)) + '</span></td>' +
+            '<td class="num">' + esc(rows) + '</td>' +
+            '<td class="num">' + (imp.matchedCount || 0) + '</td>' +
+            '<td class="num">' + (imp.exceptionCount || 0) + '</td>' +
+            '<td class="num">' + (imp.suppressedExceptionCount || 0) + '</td>' +
+            '<td>' + esc(fmtDateTime(imp.createdAt)) + '</td>' +
+            '<td><button class="btn btn-secondary btn-sm" type="button" data-import-open="' + esc(imp.id) + '">Open</button></td></tr>';
+        }).join('')) +
+      (importListState.nextCursor
+        ? '<div class="load-more-row"><button class="btn btn-secondary" type="button" id="import-load-more">Load more imports</button></div>'
+        : '');
+    var more = document.getElementById('import-load-more');
+    if (more) more.addEventListener('click', function () { loadImports(false); });
+  }
+
+  function loadImports(reset) {
+    var box = document.getElementById('import-list');
+    if (!box || importListState.loading) return;
+    if (reset) {
+      importListState.items = [];
+      importListState.nextCursor = null;
+      box.innerHTML = skeletonHtml('Loading imports…');
+    }
+    var statusEl = document.getElementById('imp-filter-status');
+    if (statusEl) statusEl.disabled = false;
+    var params = new URLSearchParams();
+    params.set('size', '20');
+    if (statusEl && statusEl.value) params.set('status', statusEl.value);
+    if (!reset && importListState.nextCursor) params.set('cursor', importListState.nextCursor);
+    var moreBtn = document.getElementById('import-load-more');
+    if (moreBtn) setBusy(moreBtn, true, 'Loading…');
+    importListState.loading = true;
+    api('/reconciliation/imports?' + params.toString())
+      .then(function (page) {
+        importListState.loading = false;
+        var content = (page && page.content) || [];
+        importListState.items = reset ? content : importListState.items.concat(content);
+        importListState.nextCursor = (page && page.nextCursor) || null;
+        renderImportList();
+      })
+      .catch(function (err) {
+        importListState.loading = false;
+        if (isNotFound(err)) {
+          importListState.items = [];
+          importListState.nextCursor = null;
+          if (statusEl) statusEl.disabled = true;
+          box.innerHTML = emptyState('Import list unavailable on this backend',
+            'This backend has no import list yet, so imports cannot be browsed here. ' +
+            'Use the import ID lookup below with a full import ID.');
+        } else if (reset) {
+          box.innerHTML = emptyState('Imports could not be loaded',
+            'No money moved and nothing changed by this read. Refresh to try again, or use the import ID lookup below. (' +
+            ((err && err.message) || 'Request failed.') + ')');
+          showError('Imports could not be loaded. No money moved and nothing changed by this read. ' +
+            'Refresh to try again, or use the import ID lookup below. (' +
+            ((err && err.message) || 'Request failed.') + ')');
+        } else {
+          renderImportList();
+          showError('More imports could not be loaded. The imports already shown are unchanged and no money moved. (' +
+            ((err && err.message) || 'Request failed.') + ')');
+        }
+      });
+  }
+
+  /* One detail path for the list and the lookup form. */
+  function lookupImport(id) {
+    return api('/reconciliation/imports/' + encodeURIComponent(id))
+      .then(function (imp) {
+        renderImport(imp);
+        document.getElementById('import-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return imp;
+      })
+      .catch(function (err) { showError(err.message); });
+  }
+
   function renderImport(imp) {
     var box = document.getElementById('import-view');
     if (!box) return;
     box.innerHTML = '<div class="card"><h3 class="title-2">Import ' + esc(shortId(imp.id)) + '… ' + statusChip(imp.status) + '</h3>' +
       '<dl class="kv"><dt>Import ID</dt><dd>' + refHtml(imp.id) + '</dd>' +
       '<dt>File</dt><dd>' + esc(imp.fileName) + '</dd>' +
+      (imp.fileHash ? '<dt>File hash</dt><dd>' + refHtml(imp.fileHash, shortId(imp.fileHash) + '…') + '</dd>' : '') +
       '<dt>Total rows</dt><dd>' + imp.totalRows + '</dd>' +
+      (imp.processedRows != null ? '<dt>Processed rows</dt><dd>' + imp.processedRows + ' of ' + imp.totalRows + '</dd>' : '') +
       '<dt>Matched</dt><dd>' + imp.matchedCount + '</dd>' +
       '<dt>Exceptions</dt><dd>' + imp.exceptionCount + '</dd>' +
       '<dt>Replayed</dt><dd>' + (imp.replayed ? 'Yes, same file imported before; no duplicates were added' : 'No') + '</dd>' +
@@ -2212,10 +2606,24 @@
       }).then(function (settlement) {
         if (!settlement) return;
         renderSettlement(settlement);
+        loadSettlements(true);
         showNote('Settlement ' + settlement.batchRef + ' built and completed. Net payable ' + rupees(settlement.netPayablePaise) + '. Nothing has been paid out yet; trigger the simulated payout below when ready.', document.getElementById('settlement-view'));
-      }).catch(function (err) { moneyError(err, 'Look the settlement up by batch reference, or preview again: payments already in a batch will no longer appear as waiting.'); })
+      }).catch(function (err) { moneyError(err, 'Check the settlements list above for a new batch for this merchant and period before building again; if it is there, open it from the list. Previewing again also shows whether its payments are already in a batch.'); loadSettlements(true);; })
         .finally(function () { setBusy(btn, false); });
     });
+
+    var settlementListEl = document.getElementById('settlement-list');
+    if (settlementListEl) settlementListEl.addEventListener('click', function (e) {
+      if (e.target.closest('[data-copy]')) return;
+      var open = e.target.closest('[data-settlement-open]');
+      var row = e.target.closest('[data-settlement-row]');
+      var id = open ? open.dataset.settlementOpen : (row ? row.dataset.settlementRow : '');
+      if (id) lookupSettlement(id);
+    });
+    var settlementStatusFilter = document.getElementById('s-filter-status');
+    if (settlementStatusFilter) settlementStatusFilter.addEventListener('change', function () { loadSettlements(true); });
+    var settlementMerchantFilter = document.getElementById('s-filter-merchant');
+    if (settlementMerchantFilter) settlementMerchantFilter.addEventListener('change', function () { loadSettlements(true); });
 
     var settlementById = document.getElementById('settlement-by-id-form');
     if (settlementById) settlementById.addEventListener('submit', function (e) {
@@ -2223,12 +2631,7 @@
       var input = document.getElementById('s-by-id');
       var id = input.value.trim();
       if (!id) { fieldError(input, 'Paste a settlement ID or batch reference. Copy buttons in results give the full value.'); return; }
-      api('/settlements/' + encodeURIComponent(id))
-        .then(function (settlement) {
-          renderSettlement(settlement);
-          document.getElementById('settlement-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        })
-        .catch(function (err) { showError(err.message); });
+      lookupSettlement(id);
     });
 
     var previewForm = document.getElementById('settlement-preview-form');
@@ -2272,14 +2675,26 @@
       api('/reconciliation/imports', { method: 'POST', formData: form })
         .then(function (imp) {
           renderImport(imp);
+          loadImports(true);
           showNote(imp.replayed
             ? 'This file was imported before, so it replayed with no duplicates and no new exceptions. Importing posts no entries and moves no money.'
             : 'Imported ' + imp.totalRows + ' rows: ' + imp.matchedCount + ' matched, ' + imp.exceptionCount + ' exceptions raised. Importing posts no entries and moves no money.',
             document.getElementById('import-view'));
         })
-        .catch(function (err) { moneyError(err, 'Reimporting the same file replays safely with no duplicates.'); })
+        .catch(function (err) { moneyError(err, 'Check the imports list above for this file before importing again; reimporting the same file replays safely with no duplicates.'); loadImports(true);; })
         .finally(function () { setBusy(btn, false); });
     });
+
+    var importListEl = document.getElementById('import-list');
+    if (importListEl) importListEl.addEventListener('click', function (e) {
+      if (e.target.closest('[data-copy]')) return;
+      var open = e.target.closest('[data-import-open]');
+      var row = e.target.closest('[data-import-row]');
+      var id = open ? open.dataset.importOpen : (row ? row.dataset.importRow : '');
+      if (id) lookupImport(id);
+    });
+    var importStatusFilter = document.getElementById('imp-filter-status');
+    if (importStatusFilter) importStatusFilter.addEventListener('change', function () { loadImports(true); });
 
     var importById = document.getElementById('import-by-id-form');
     if (importById) importById.addEventListener('submit', function (e) {
@@ -2287,12 +2702,7 @@
       var input = document.getElementById('import-by-id');
       var id = input.value.trim();
       if (!id) { fieldError(input, 'Paste an import ID. Copy buttons in results give the full value.'); return; }
-      api('/reconciliation/imports/' + encodeURIComponent(id))
-        .then(function (imp) {
-          renderImport(imp);
-          document.getElementById('import-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        })
-        .catch(function (err) { showError(err.message); });
+      lookupImport(id);
     });
 
     var sampleBtn = document.getElementById('sample-csv-btn');

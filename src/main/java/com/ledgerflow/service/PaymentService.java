@@ -225,9 +225,9 @@ public class PaymentService {
         if (cursor == null || cursor.isBlank()) {
             rows = paymentRepository.findTimelineFirst(tenantId, merchantId, status, pageable);
         } else {
-            String[] parts = decodeCursor(cursor);
+            KeysetCursor.Position after = KeysetCursor.decode(cursor);
             rows = paymentRepository.findTimelineAfter(tenantId, merchantId, status,
-                parseCursorInstant(parts[0]), UUID.fromString(parts[1]), pageable);
+                after.createdAt(), after.id(), pageable);
         }
         String nextCursor = rows.size() < safeSize ? null : encodeCursor(rows.get(rows.size() - 1));
         return new Dtos.CursorPageResponse<>(
@@ -236,37 +236,12 @@ public class PaymentService {
 
     /**
      * Cursor = base64url("<createdAt ISO-8601 instant>|<payment id>"),
-     * at full precision. The previous epoch-millis form truncated
-     * createdAt and re-admitted the cursor row itself (its real
-     * microsecond timestamp is after the millisecond floor), repeating
-     * the last row of every page. Legacy epoch-millis cursors still
-     * decode. Clients must treat the cursor as opaque either way.
+     * full precision via {@link KeysetCursor}. The previous epoch-millis
+     * form truncated createdAt and repeated the last row of each page;
+     * legacy cursors still decode (see KeysetCursor).
      */
     public static String encodeCursor(Payment p) {
-        String raw = p.getCreatedAt() + "|" + p.getId();
-        return java.util.Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-    }
-
-    private static String[] decodeCursor(String cursor) {
-        try {
-            String raw = new String(java.util.Base64.getUrlDecoder().decode(cursor),
-                java.nio.charset.StandardCharsets.UTF_8);
-            String[] parts = raw.split("\\|", -1);
-            if (parts.length != 2) throw new IllegalArgumentException("cursor must have 2 parts");
-            parseCursorInstant(parts[0]);
-            UUID.fromString(parts[1]);
-            return parts;
-        } catch (IllegalArgumentException e) {
-            throw ApiException.badRequest("Invalid pagination cursor");
-        }
-    }
-
-    /** Full ISO-8601 instant, or legacy epoch millis (all digits). */
-    private static java.time.Instant parseCursorInstant(String value) {
-        return value.matches("-?\\d+")
-            ? java.time.Instant.ofEpochMilli(Long.parseLong(value))
-            : java.time.Instant.parse(value);
+        return KeysetCursor.encode(p.getCreatedAt(), p.getId());
     }
 
     // ------------------------------------------------------------ authorize

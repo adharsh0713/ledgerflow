@@ -1,6 +1,8 @@
 package com.ledgerflow.web;
 
 import com.ledgerflow.dto.Dtos.CreateSettlementRequest;
+import com.ledgerflow.dto.Dtos.CursorPageResponse;
+import com.ledgerflow.dto.Dtos.SettlementSummaryResponse;
 import com.ledgerflow.dto.Dtos.PayoutAttemptResponse;
 import com.ledgerflow.dto.Dtos.PayoutRequest;
 import com.ledgerflow.dto.Dtos.SettlementPreviewResponse;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -60,6 +63,23 @@ public class SettlementController {
             result = settlementService.createSettlement(req, idempotencyKey);
         }
         return ResponseEntity.status(result.httpStatus()).body(result.body());
+    }
+
+    /**
+     * Settlement list : newest first, keyset-paged
+     * like the payments timeline. Merchant viewers see only their
+     * assigned merchants; each row carries the latest payout status
+     * ("NONE" when no payout was attempted).
+     */
+    @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
+    @GetMapping
+    public CursorPageResponse<SettlementSummaryResponse> list(
+            @RequestParam(required = false) UUID merchantId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        rateLimiter.checkList(AuditService.currentActor(), "settlements");
+        return settlementService.listSettlements(merchantId, status, cursor, size);
     }
 
     @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")

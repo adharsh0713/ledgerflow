@@ -1,6 +1,7 @@
 package com.ledgerflow.web;
 
 import com.ledgerflow.domain.ExceptionStatus;
+import com.ledgerflow.dto.Dtos.CursorPageResponse;
 import com.ledgerflow.dto.Dtos.PageResponse;
 import com.ledgerflow.dto.Dtos.ReconciliationExceptionResponse;
 import com.ledgerflow.dto.Dtos.ReconciliationImportResponse;
@@ -86,6 +87,24 @@ public class ReconciliationController {
     private static final java.util.Set<String> ALLOWED_STATEMENT_CONTENT_TYPES = java.util.Set.of(
         "text/csv", "application/csv", "text/plain",
         "application/vnd.ms-excel", "application/octet-stream");
+
+    /**
+     * Import list : newest first, keyset-paged
+     * like the payments timeline. The coarse role gate matches the
+     * import detail read; the service additionally requires
+     * reconciliation.read, which merchant viewers do not hold —
+     * imports are tenant-level, so a merchant viewer gets a 403
+     * here exactly as on the detail read.
+     */
+    @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
+    @GetMapping("/imports")
+    public CursorPageResponse<ReconciliationImportResponse> listImports(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        rateLimiter.checkList(AuditService.currentActor(), "reconciliation-imports");
+        return reconciliationService.listImports(status, cursor, size);
+    }
 
     @PreAuthorize("hasAnyRole('OPERATOR', 'AUDITOR', 'MERCHANT_VIEWER')")
     @GetMapping("/imports/{id}")

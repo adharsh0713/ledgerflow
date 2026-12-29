@@ -89,6 +89,22 @@ public final class Dtos {
                                      long refundAmountPaise, long netPayablePaise,
                                      int itemCount, List<SettlementItemResponse> items) {}
 
+    /**
+     * One row of the settlement list : the batch
+     * totals without its items, plus the payout state. payoutStatus is
+     * the LATEST payout attempt's status (PENDING/SUCCEEDED/FAILED),
+     * or "NONE" when the batch has no payout attempts yet — a
+     * COMPLETED batch with payoutStatus NONE is built but not paid
+     * out. payoutAttemptCount is the total number of attempts.
+     */
+    public record SettlementSummaryResponse(UUID id, String batchRef, UUID merchantId,
+                                            String status, long grossAmountPaise,
+                                            long feeAmountPaise, long refundAmountPaise,
+                                            long netPayablePaise, int itemCount,
+                                            LocalDate periodStart, LocalDate periodEnd,
+                                            Instant createdAt, String payoutStatus,
+                                            long payoutAttemptCount) {}
+
     public record PayoutRequest(Boolean simulateFailure) {} // if true, the simulated payout fails the attempt
 
     public record PayoutAttemptResponse(UUID id, UUID settlementBatchId, int attemptNumber,
@@ -114,6 +130,36 @@ public final class Dtos {
 
     public record PageResponse<T>(List<T> content, int page, int size,
                                   long totalElements, int totalPages) {}
+
+    /**
+     * Server-side overview aggregates , computed by
+     * aggregate queries over the whole scope — never by summing a
+     * loaded page. Scope: the caller's tenant, narrowed to merchantId
+     * when given, and always narrowed to a merchant-scoped caller's
+     * assigned merchants. Definitions (see docs/API.md and
+     * OverviewService): the *Count payment fields are CURRENT-state
+     * counts; ready-to-settle is CAPTURED or PARTIALLY_REFUNDED with
+     * no settlement batch yet, and its net payable is the sum of
+     * Payment.netPayablePaise() over those payments;
+     * merchantPayableBalancePaise is the ledger Merchant Payable
+     * (account 2000) balance, credits minus debits;
+     * settlementsCompletedNetPaise sums netPayable over COMPLETED
+     * batches only; openExceptions counts OPEN reconciliation
+     * exceptions (merchant-scoped via the exception's payment);
+     * importsCount is tenant-wide because statement imports carry no
+     * merchant, and is 0 for merchant-scoped callers, who have no
+     * reconciliation.read. All money is integer paise.
+     */
+    public record OverviewAggregatesResponse(Instant asOf, String currency,
+                                             UUID merchantId, long totalPayments,
+                                             long createdCount, long authorizedCount, long capturedCount,
+                                             long partiallyRefundedCount, long refundedCount,
+                                             long voidedCount, long readyToSettleCount,
+                                             long readyToSettleNetPayablePaise,
+                                             long merchantPayableBalancePaise,
+                                             long openExceptions, long settlementsCount,
+                                             long settlementsCompletedNetPaise,
+                                             long importsCount) {}
 
     /** Keyset (cursor) page: no total, no offset — the next cursor is the
      *  last row's (createdAt, id). Null nextCursor means the end. */

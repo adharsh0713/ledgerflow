@@ -98,13 +98,13 @@
   is a future optimisation.
 - **Benchmarks are development-environment numbers** — see
   BENCHMARKS.md for the measured results, methods and limits.
-- **Fixture generator not yet run against a real database (Phase 4,
-  open).** The CLI, planner, oracle, manifest writer and reset are
-  implemented and unit-tested (132 unit tests green), and the
-  Testcontainers test is authored — but no generator run has happened:
-  Java TCP connections to the local database were blocked in the
-  development environment, so the CLI fails at Flyway's first
-  connection there. No manifest
+- **Fixture generator CLI not yet run end to end (open).** The CLI,
+  planner, oracle, manifest writer and reset are implemented and
+  unit-tested, and the Testcontainers tests generate the smoke and
+  security profiles against real PostgreSQL in CI — but no full CLI
+  generator run has happened: Java TCP connections to the local
+  database were blocked in the development environment, so the CLI
+  fails at Flyway's first connection there. No manifest
   from a real run exists, the demo/load profiles have not executed,
   and the walkthrough has no transcript or screenshots. See
   `docs/FIXTURES.md` §Status and `docs/WALKTHROUGH.md`. First run must

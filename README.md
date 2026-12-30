@@ -102,7 +102,7 @@ Measured, with the workload stated. Full detail in
 
 | Claim | Evidence |
 | --- | --- |
-| **395 tests, 0 failures** — 344 unit + 51 integration against real PostgreSQL | GitHub Actions CI on every push and pull request (badge above) |
+| **394 tests, 0 failures** — 344 unit + 50 integration against real PostgreSQL | GitHub Actions CI on every push and pull request (badge above) |
 | **10,000-row statement import: 3.80 s median**, ~130× faster than the original ~499 s, identical match/exception counts | [BENCHMARKS.md](docs/BENCHMARKS.md) |
 | **k6 p95 231 ms** for create + authorize + capture | 10 virtual users, 1 minute, 770 requests, paced ~1 payment / 2 s / VU |
 

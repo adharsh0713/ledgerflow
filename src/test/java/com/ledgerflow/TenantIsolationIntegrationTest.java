@@ -307,9 +307,16 @@ class TenantIsolationIntegrationTest {
 
     @Test
     void validLoginCreatesCookieSessionInvalidLoginIs401() throws Exception {
+        // Own test user: the seeded demo accounts are disabled by V10
+        // and must never authenticate (SandboxIntegrationTest proves
+        // that); this test proves the login flow itself still works.
+        UUID loginUser = createUserInTenant(
+            TenantContextHolder.DEFAULT_TENANT_ID, "OPERATIONS_MANAGER");
+        String username = userRepository.findById(loginUser).orElseThrow().getUsername();
         MvcResult ok = mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"emailOrUsername\":\"operator\",\"password\":\"operator\"}"))
+                .content("{\"emailOrUsername\":\"" + username
+                    + "\",\"password\":\"password-123\"}"))
             .andExpect(status().isOk())
             .andExpect(cookie().exists("LF_SESSION"))
             .andReturn();
@@ -325,7 +332,8 @@ class TenantIsolationIntegrationTest {
             .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"emailOrUsername\":\"operator\",\"password\":\"wrong\"}"))
+                .content("{\"emailOrUsername\":\"" + username
+                    + "\",\"password\":\"wrong\"}"))
             .andExpect(status().isUnauthorized());
 
         // Logout revokes: the same cookie no longer authenticates.

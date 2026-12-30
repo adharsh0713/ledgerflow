@@ -102,7 +102,7 @@ Measured, with the workload stated. Full detail in
 
 | Claim | Evidence |
 | --- | --- |
-| **378 tests, 0 failures** — 335 unit + 43 integration against real PostgreSQL | GitHub Actions CI on every push and pull request (badge above) |
+| **395 tests, 0 failures** — 344 unit + 51 integration against real PostgreSQL | GitHub Actions CI on every push and pull request (badge above) |
 | **10,000-row statement import: 3.80 s median**, ~130× faster than the original ~499 s, identical match/exception counts | [BENCHMARKS.md](docs/BENCHMARKS.md) |
 | **k6 p95 231 ms** for create + authorize + capture | 10 virtual users, 1 minute, 770 requests, paced ~1 payment / 2 s / VU |
 
@@ -125,7 +125,7 @@ mvn spring-boot:run
 <summary>Unit tests only (no Docker)</summary>
 
 ```bash
-mvn test -Dtest='!LedgerFlowIntegrationTest,!TenantIsolationIntegrationTest,!ReliabilityIntegrationTest,!PerformanceIntegrationTest,!FixtureIntegrationTest,!LedgerImmutabilityIntegrationTest,!MfaLockoutIntegrationTest'
+mvn test -Dtest='!LedgerFlowIntegrationTest,!TenantIsolationIntegrationTest,!ReliabilityIntegrationTest,!PerformanceIntegrationTest,!FixtureIntegrationTest,!LedgerImmutabilityIntegrationTest,!MfaLockoutIntegrationTest,!SandboxIntegrationTest'
 ```
 
 </details>
@@ -247,7 +247,7 @@ src/main/resources/
   db/migration/  Flyway V1–V10 (schema, seed, indexes, tenancy,
                  reliability, performance, immutability, MFA, sandbox)
   static/        console, login, landing (light + dark)
-src/test/java/   unit tests + 7 Testcontainers integration classes
+src/test/java/   unit tests + 8 Testcontainers integration classes
 data/samples/    clean / mismatch / malformed statement CSVs
 demo/            end-to-end demo and fixture walkthrough scripts
 docs/            design, security, operations, ADRs

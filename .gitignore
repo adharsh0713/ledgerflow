@@ -10,3 +10,4 @@ target/
 # Phase 3 benchmark inputs: generated CSVs (reproducible from
 # bench/seed-bench-data.sql + bench/gen-statement.sql); not committed.
 bench/stmt-*.csv
+__pycache__/

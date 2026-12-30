@@ -1,9 +1,13 @@
 package com.ledgerflow;
 
+import com.ledgerflow.domain.AppUser;
+import com.ledgerflow.domain.TenantMembership;
 import com.ledgerflow.dto.Dtos.CreateMerchantRequest;
 import com.ledgerflow.dto.Dtos.CreatePaymentRequest;
 import com.ledgerflow.dto.Dtos.PaymentActionRequest;
 import com.ledgerflow.dto.Dtos.PaymentResponse;
+import com.ledgerflow.repository.AppUserRepository;
+import com.ledgerflow.repository.TenantMembershipRepository;
 import com.ledgerflow.security.LedgerFlowPrincipal;
 import com.ledgerflow.security.TenantContextHolder;
 import com.ledgerflow.service.MerchantService;
@@ -62,6 +66,8 @@ class LedgerImmutabilityIntegrationTest {
 
     @Autowired MerchantService merchantService;
     @Autowired PaymentService paymentService;
+    @Autowired AppUserRepository userRepository;
+    @Autowired TenantMembershipRepository membershipRepository;
     @Autowired JdbcTemplate jdbc;
 
     @AfterEach
@@ -72,14 +78,25 @@ class LedgerImmutabilityIntegrationTest {
 
     private UUID capturedPaymentWithJournal() {
         UUID tenantId = TenantContextHolder.DEFAULT_TENANT_ID;
-        // Seeded demo operator (V4): AuthorizationService checks the
+        // Own test user + membership: AuthorizationService checks the
         // membership in the database, so a fabricated principal with a
-        // random user id is correctly Forbidden. Unique codes/refs/keys
-        // per call: the three tests share one database.
-        UUID userId = UUID.fromString("00000000-0000-0000-0000-000000000101");
+        // random user id is correctly Forbidden, and the seeded demo
+        // operator's membership is DISABLED by V10. Unique
+        // codes/refs/keys per call: the three tests share one database.
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        LedgerFlowPrincipal p = LedgerFlowPrincipal.forUser(userId, "operator",
-            "operator@ledgerflow.demo", "Demo Operator", "hash", true, List.of(),
+        AppUser user = new AppUser();
+        user.setUsername("imm-" + suffix);
+        user.setEmail("imm-" + suffix + "@example.com");
+        user.setPasswordHash("hash");
+        user = userRepository.save(user);
+        TenantMembership membership = new TenantMembership();
+        membership.setTenantId(tenantId);
+        membership.setUserId(user.getId());
+        membership.setRole("OPERATIONS_MANAGER");
+        membership.setStatus("ACTIVE");
+        membershipRepository.save(membership);
+        LedgerFlowPrincipal p = LedgerFlowPrincipal.forUser(user.getId(), user.getUsername(),
+            user.getEmail(), "Immutability Test", "hash", true, List.of(),
             List.of(new LedgerFlowPrincipal.MembershipView(
                 tenantId, "default", "Default", "OPERATIONS_MANAGER", "ACTIVE")));
         SecurityContextHolder.getContext().setAuthentication(

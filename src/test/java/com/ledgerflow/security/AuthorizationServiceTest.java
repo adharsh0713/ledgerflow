@@ -1,5 +1,6 @@
 package com.ledgerflow.security;
 
+import com.ledgerflow.domain.Tenant;
 import com.ledgerflow.domain.TenantMembership;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.TenantMembershipRepository;
@@ -80,6 +81,44 @@ class AuthorizationServiceTest {
         AuthorizationService service = serviceWithRole("AUDITOR", tenantA);
         assertTrue(service.hasPermission(tenantA, Permissions.AUDIT_READ));
         assertFalse(service.hasPermission(tenantB, Permissions.AUDIT_READ));
+    }
+
+    private AuthorizationService serviceWithTenant(Tenant tenant) {
+        TenantRepository tenants = mock(TenantRepository.class);
+        when(tenants.findById(tenantA)).thenReturn(Optional.of(tenant));
+        return new AuthorizationService(
+            mock(TenantContextResolver.class), tenants,
+            mock(TenantMembershipRepository.class));
+    }
+
+    @Test
+    void sandboxCapacityCapBlocksAtLimitAndOnlyInSandboxes() {
+        Tenant sandbox = new Tenant();
+        sandbox.setSandbox(true);
+        sandbox.setExpiresAt(java.time.Instant.now().plusSeconds(3600));
+        AuthorizationService service = serviceWithTenant(sandbox);
+        // Below the cap: allowed. At the cap: 409.
+        service.requireSandboxCapacity(tenantA, "payments", 199, SandboxLimits.MAX_PAYMENTS);
+        ApiException ex = assertThrows(ApiException.class, () ->
+            service.requireSandboxCapacity(tenantA, "payments", 200, SandboxLimits.MAX_PAYMENTS));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+
+        Tenant real = new Tenant();
+        real.setSandbox(false);
+        // Real tenants are bounded by entitlements, not sandbox caps.
+        serviceWithTenant(real).requireSandboxCapacity(
+            tenantA, "payments", 1_000_000, SandboxLimits.MAX_PAYMENTS);
+    }
+
+    @Test
+    void expiredSandboxWritesAreBlocked() {
+        Tenant sandbox = new Tenant();
+        sandbox.setSandbox(true);
+        sandbox.setExpiresAt(java.time.Instant.now().minusSeconds(60));
+        ApiException ex = assertThrows(ApiException.class,
+            () -> serviceWithTenant(sandbox).requireWritesAllowed(tenantA));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+        assertTrue(ex.getMessage().contains("expired"));
     }
 
     @Test

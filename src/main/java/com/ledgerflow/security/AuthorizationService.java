@@ -82,12 +82,33 @@ public class AuthorizationService {
         }
     }
 
-    /** Writes are blocked for SUSPENDED / CLOSED tenants (SAAS §7.4). */
+    /** Writes are blocked for SUSPENDED / CLOSED tenants (SAAS §7.4)
+     *  and for expired demo sandboxes (V10). */
     public void requireWritesAllowed(UUID tenantId) {
         Tenant tenant = tenantRepository.findById(tenantId)
             .orElseThrow(() -> ApiException.notFound("Tenant"));
+        if (tenant.isExpiredSandbox(java.time.Instant.now())) {
+            throw ApiException.forbidden(
+                "This demo sandbox has expired; start a new demo to keep exploring");
+        }
         if (!tenant.writesAllowed()) {
             throw ApiException.forbidden("Tenant " + tenant.getStatus() + " is read-only");
+        }
+    }
+
+    /**
+     * Row cap inside a demo sandbox tenant (V10, {@link SandboxLimits}):
+     * creation paths call this with their current row count before
+     * inserting. A no-op for real tenants — their bounds are the
+     * entitlement limits, not the sandbox caps.
+     */
+    public void requireSandboxCapacity(UUID tenantId, String resource,
+                                       long currentCount, long limit) {
+        Tenant tenant = tenantRepository.findById(tenantId).orElse(null);
+        if (tenant != null && tenant.isSandbox() && currentCount >= limit) {
+            throw ApiException.conflict(
+                "Demo sandbox limit reached: at most " + limit + " " + resource
+                    + " per sandbox");
         }
     }
 

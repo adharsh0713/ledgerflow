@@ -629,7 +629,7 @@
       if (data && data.mfaRequired) {
         mfaChallengeToken = data.challengeToken || null;
         document.getElementById('login-form').hidden = true;
-        var demoBox = document.querySelector('.demo-logins');
+        var demoBox = document.querySelector('.demo-sandbox');
         if (demoBox) demoBox.hidden = true;
         if (data.enrolmentRequired) {
           document.getElementById('mfa-enroll-box').hidden = false;
@@ -767,22 +767,64 @@
       .finally(function () { setBusy(btn, false); });
   }
 
+  /* ---------- demo sandbox (V10) ---------- */
+
+  /* "Try the demo" creates a private per-visitor sandbox tenant
+     seeded with sample data and signs the visitor into it. There is
+     no demo username or password anywhere in this flow: the server
+     issues the same session cookie + CSRF token as a login. The
+     sandbox expires after 24 hours. */
+  function tryDemoSandbox(btn) {
+    document.querySelectorAll('[data-demo-error]').forEach(function (el) {
+      el.hidden = true;
+    });
+    setBusy(btn, true, 'Creating your sandbox…');
+    var stopWaking = startWaking('login-waking', 'login-waking-seconds');
+    return fetch(API + '/demo/sandbox', {
+      method: 'POST',
+      credentials: 'same-origin'
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (!res.ok) {
+          var error = new Error((data && data.message) || 'The demo sandbox could not be created.');
+          error.status = res.status;
+          throw error;
+        }
+        return data;
+      });
+    }).then(function (data) {
+      csrfToken = data.csrfToken || null;
+      me = data.me || null;
+      window.location.href = '/console.html';
+    }).catch(function (err) {
+      var message = err.status === 429
+        ? 'Too many demo sandboxes from this address. Wait a while, then try again.'
+        : 'The demo sandbox could not be created, so nothing was changed. '
+          + 'The server may still be waking; wait a moment and try again.';
+      document.querySelectorAll('[data-demo-error]').forEach(function (el) {
+        el.textContent = message;
+        el.hidden = false;
+      });
+    }).finally(function () { stopWaking(); setBusy(btn, false); });
+  }
+
+  function initDemoButtons() {
+    document.querySelectorAll('[data-demo-sandbox]').forEach(function (btn) {
+      btn.addEventListener('click', function () { tryDemoSandbox(btn); });
+    });
+  }
+
   function initLoginPage() {
     var params = new URLSearchParams(window.location.search);
-    var preset = params.get('user');
-    if (preset) {
-      var userInput = document.getElementById('login-user');
-      var passInput = document.getElementById('login-pass');
-      if (userInput) userInput.value = preset;
-      if (passInput) passInput.value = preset;
-    }
     // Reset-password flow: /login.html?token=<reset token>
     var resetToken = params.get('token');
     var resetBox = document.getElementById('reset-box');
     if (resetToken && resetBox) {
       resetBox.hidden = false;
       document.getElementById('login-form').hidden = true;
-      var demoBox = document.querySelector('.demo-logins');
+      var demoBox = document.querySelector('.demo-sandbox');
       if (demoBox) demoBox.hidden = true;
     }
     // Invitation flow: /login.html?invite=<invitation token>
@@ -791,7 +833,7 @@
     if (inviteToken && inviteBox) {
       inviteBox.hidden = false;
       document.getElementById('login-form').hidden = true;
-      var demoBox2 = document.querySelector('.demo-logins');
+      var demoBox2 = document.querySelector('.demo-sandbox');
       if (demoBox2) demoBox2.hidden = true;
     }
     bindCopyButtons();
@@ -804,7 +846,7 @@
         });
         mfaChallengeToken = null;
         document.getElementById('login-form').hidden = false;
-        var demo = document.querySelector('.demo-logins');
+        var demo = document.querySelector('.demo-sandbox');
         if (demo) demo.hidden = false;
         document.getElementById('login-user').focus();
       });
@@ -821,13 +863,6 @@
       if (!userInput.value.trim()) { fieldError(userInput, 'Enter your username.'); return; }
       if (!passInput.value) { fieldError(passInput, 'Enter your password.'); return; }
       tryLogin(userInput.value.trim(), passInput.value);
-    });
-    document.querySelectorAll('.chip-btn').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        document.getElementById('login-user').value = btn.dataset.user;
-        document.getElementById('login-pass').value = btn.dataset.pass;
-        tryLogin(btn.dataset.user, btn.dataset.pass);
-      });
     });
     // MFA challenge step: shown only when the login
     // answer says a second factor is required.
@@ -3002,6 +3037,7 @@
 
   /* ---------- boot ---------- */
 
+  initDemoButtons();
   if (isLoginPage()) {
     initLoginPage();
   } else if (isConsolePage()) {

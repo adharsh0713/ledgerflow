@@ -1,6 +1,8 @@
 package com.ledgerflow.security;
 
+import com.ledgerflow.domain.Tenant;
 import com.ledgerflow.domain.UserSession;
+import com.ledgerflow.repository.TenantRepository;
 import com.ledgerflow.repository.UserSessionRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
@@ -42,8 +44,9 @@ class SessionAuthenticationFilterTest {
 
     private final UserSessionRepository sessionRepository = mock(UserSessionRepository.class);
     private final AppUserDetailsService userDetailsService = mock(AppUserDetailsService.class);
+    private final TenantRepository tenantRepository = mock(TenantRepository.class);
     private final SessionAuthenticationFilter filter =
-        new SessionAuthenticationFilter(sessionRepository, userDetailsService);
+        new SessionAuthenticationFilter(sessionRepository, userDetailsService, tenantRepository);
 
     @BeforeEach
     void clearSecurityContext() {
@@ -256,5 +259,50 @@ class SessionAuthenticationFilterTest {
         assertTrue(!header.isBlank());
         assertTrue(body.contains("\"correlationId\":\"" + header + "\""),
             "body and header correlation ids must match, got: " + body);
+    }
+
+    @Test
+    void expiredSandboxSessionDoesNotAuthenticate() throws Exception {
+        UserSession session = usableSession();
+        UUID tenantId = UUID.randomUUID();
+        session.setCurrentTenantId(tenantId);
+        Tenant sandbox = new Tenant();
+        sandbox.setSandbox(true);
+        sandbox.setExpiresAt(Instant.now().minusSeconds(60));
+        when(sessionRepository.findByTokenHash(anyString()))
+            .thenReturn(Optional.of(session));
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(sandbox));
+        MockHttpServletRequest req = sessionRequest();
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, res, chain);
+
+        assertEquals(200, res.getStatus(), "expired sandbox must not be a 503");
+        assertNotNull(chain.getRequest(), "expired sandbox session falls through to 401");
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    @Test
+    void liveSandboxSessionStillAuthenticates() throws Exception {
+        UserSession session = usableSession();
+        UUID tenantId = UUID.randomUUID();
+        session.setCurrentTenantId(tenantId);
+        Tenant sandbox = new Tenant();
+        sandbox.setSandbox(true);
+        sandbox.setExpiresAt(Instant.now().plusSeconds(3600));
+        when(sessionRepository.findByTokenHash(anyString()))
+            .thenReturn(Optional.of(session));
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(sandbox));
+        UserDetails user = enabledUser();
+        when(userDetailsService.loadUserById(any())).thenReturn(user);
+        MockHttpServletRequest req = sessionRequest();
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, res, chain);
+
+        assertNotNull(SecurityContextHolder.getContext().getAuthentication());
+        assertEquals(Boolean.TRUE, req.getAttribute(SessionAuthenticationFilter.ATTR_SESSION_AUTH));
     }
 }

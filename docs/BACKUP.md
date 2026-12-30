@@ -10,7 +10,9 @@
 
 Retention: keep the last 4 weekly dumps plus the pre-deploy dump for
 each migration deploy. Dumps contain BCrypt hashes of user passwords
-— store dumps accordingly, never commit one to git.
+(the seeded demo accounts are disabled since V10, but real and
+sandbox users exist) — store dumps accordingly, never commit one to
+git.
 
 ## Procedure (as run in the drill)
 

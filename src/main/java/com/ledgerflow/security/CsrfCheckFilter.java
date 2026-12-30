@@ -20,8 +20,8 @@ import java.util.Set;
  * {@code X-CSRF-Token} issued at login; the token is compared (hashed)
  * against the session row. Requests authenticated with HTTP Basic or an
  * API credential carry no cookie and are exempt (they are not ambient
- * browser credentials). Safe methods and the login/forgot/reset endpoints
- * are exempt.
+ * browser credentials). Safe methods and the pre-auth endpoints
+ * (login/forgot/reset/demo-sandbox) are exempt.
  *
  * <p>when the database connection pool is exhausted
  * mid-filter (session reload for the token comparison), the filter
@@ -34,7 +34,12 @@ public class CsrfCheckFilter extends OncePerRequestFilter {
 
     private static final Set<String> STATE_CHANGING = Set.of("POST", "PUT", "PATCH", "DELETE");
     private static final Set<String> EXEMPT_PATHS = Set.of(
-        "/api/v1/auth/login", "/api/v1/auth/forgot-password", "/api/v1/auth/reset-password");
+        "/api/v1/auth/login", "/api/v1/auth/forgot-password", "/api/v1/auth/reset-password",
+        // Demo sandbox creation (V10) is pre-auth like login: no
+        // session exists yet to bind a CSRF token to. It only ever
+        // creates a fresh sandbox for the caller; it cannot act on
+        // an existing session's data.
+        "/api/v1/demo/sandbox");
 
     private final UserSessionRepository sessionRepository;
 

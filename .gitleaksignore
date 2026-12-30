@@ -1,13 +1,11 @@
 # Accepted gitleaks findings (Phase 5, 2026-12-06).
 # Each line is a fingerprint: <file>:<rule>:<line>.
-# These are the committed demo credential `operator:operator` in demo
-# scripts — the seeded demo user, documented as demo-only in
-# docs/SECURITY.md. The credential itself is live on the deployment
-# and MUST be rotated; this ignore only stops the scanner repeating
-# the same finding. See docs/SECURITY_SCAN_EXCEPTIONS.md EX-2.
-# Review by: 2026-12-30. The seeded demo accounts are scheduled
-# for removal; delete these fingerprints once they are gone and
-# the scripts no longer reference the credential.
+# These were the committed demo credential `operator:operator` in demo
+# scripts — the seeded demo user (EX-2). V10 disabled the seeded demo
+# accounts and the scripts no longer contain the credential; the
+# fingerprints stay because the credential still appears in git
+# history at these locations, and it no longer authenticates
+# anywhere once V10 is deployed.
 data/fixtures/reconciliation-edge-cases/README.md:curl-auth-user:54
 demo/demo.sh:curl-auth-user:78
 

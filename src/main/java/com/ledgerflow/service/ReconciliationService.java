@@ -23,6 +23,7 @@ import com.ledgerflow.repository.TenantEntitlementRepository;
 import com.ledgerflow.security.AuthorizationService;
 import com.ledgerflow.security.MerchantScopeService;
 import com.ledgerflow.security.Permissions;
+import com.ledgerflow.security.SandboxLimits;
 import com.ledgerflow.security.TenantContextResolver;
 import jakarta.persistence.EntityManager;
 import org.slf4j.Logger;
@@ -345,6 +346,8 @@ public class ReconciliationService {
         String fileHash = HexFormat.of().formatHex(digest.digest());
         long parseMs = (System.nanoTime() - parseStart) / 1_000_000;
 
+        authz.requireSandboxCapacity(tenantId, "statement imports",
+            importRepository.countByTenantId(tenantId), SandboxLimits.MAX_IMPORTS);
         var entitlement = entitlementRepository.findByTenantId(tenantId).orElse(null);
         if (entitlement != null && entitlement.getMaxImportRows() != null
                 && rows.size() > entitlement.getMaxImportRows()) {

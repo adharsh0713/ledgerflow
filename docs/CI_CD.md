@@ -13,7 +13,7 @@ pinned to commit SHAs:
 
 | Job | What it proves |
 |---|---|
-| `test` | Full `mvn -B test` on JDK 17 (Temurin, Maven cache): 335 unit tests plus 43 Testcontainers integration tests across 7 classes (378 total). GitHub-hosted ubuntu runners provide Docker, so this is where the integration tests run against real PostgreSQL; the development environment has no Docker, so locally they only compile. A failure fails the workflow; integration tests are never silently skipped. Surefire and JaCoCo reports upload as artifacts either way. |
+| `test` | Full `mvn -B test` on JDK 17 (Temurin, Maven cache): 344 unit tests plus 50 Testcontainers integration tests across 8 classes (394 total). GitHub-hosted ubuntu runners provide Docker, so this is where the integration tests run against real PostgreSQL; the development environment has no Docker, so locally they only compile. A failure fails the workflow; integration tests are never silently skipped. Surefire and JaCoCo reports upload as artifacts either way. |
 | `docker` | `docker build` of the deployment image. Build only, nothing pushed to a registry. |
 | `secret-scan` | gitleaks 8.24.2 (pinned, SHA-256 verified before running) over the worktree **and full git history** via `scripts/secret-scan.sh --history`. Accepted findings live in `.gitleaksignore` with reasons and a review date. |
 
@@ -52,7 +52,7 @@ settings by the maintainer. It is never committed.
   run it.
 - The secret scan proves no known secret patterns are present
   outside the accepted findings in `.gitleaksignore`. The seeded
-  demo accounts (migration V4) are documented demo-only credentials
-  and are scheduled for removal; until then they are an accepted,
-  recorded exception, not a hidden one. See
-  `docs/SECURITY_SCAN_EXCEPTIONS.md` EX-2.
+  demo accounts were disabled by migration V10 and the demo is a
+  per-visitor sandbox tenant; the historical demo credential remains
+  in git history, hence the accepted fingerprints. Until V10 is
+  deployed, the live deployment still has the old demo logins.

@@ -154,4 +154,23 @@ class CsrfCheckFilterTest {
         assertNotNull(chain.getRequest());
         verifyNoInteractions(sessionRepository);
     }
+
+    @Test
+    void demoSandboxCreationIsCsrfExemptLikeLogin() throws Exception {
+        // Pre-auth endpoint (V10): even a request that already carries
+        // a session (signed-in user clicking Try the demo) needs no
+        // CSRF token, because it only creates a fresh sandbox.
+        MockHttpServletRequest req = new MockHttpServletRequest(
+            "POST", "/api/v1/demo/sandbox");
+        req.setAttribute(SessionAuthenticationFilter.ATTR_SESSION_AUTH, Boolean.TRUE);
+        req.setAttribute(SessionAuthenticationFilter.ATTR_SESSION_ID, UUID.randomUUID());
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, res, chain);
+
+        assertEquals(200, res.getStatus());
+        assertNotNull(chain.getRequest(), "demo sandbox creation must reach the chain");
+        verifyNoInteractions(sessionRepository);
+    }
 }

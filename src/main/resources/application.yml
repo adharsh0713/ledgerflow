@@ -102,6 +102,15 @@ ledgerflow:
     max-json-body-size: 1MB
   reconciliation:
     date-tolerance-days: 2        # statement value_date may differ by +/- 2 days
+  sandbox:
+    # Per-visitor demo sandbox (V10): POST /api/v1/demo/sandbox
+    # creates a sandbox tenant with a 24 h TTL; the cleanup worker
+    # purges expired sandboxes hourly. cleanup-enabled=false stops
+    # only the schedule (the test profile sets it); creation and
+    # lazy expiry rejection keep working.
+    cleanup-enabled: true
+    cleanup-interval-ms: 3600000
+    cleanup-initial-delay-ms: 60000
   outbox:
     # Outbox worker (docs/OUTBOX.md): polls every 30 s, claims at most
     # 20 events per poll across all tenants, 5-minute claim lease,

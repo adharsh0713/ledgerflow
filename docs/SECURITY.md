@@ -1,9 +1,13 @@
 # LedgerFlow — Security
 
 ## Authentication & authorisation
-- HTTP Basic, stateless (no session). Demo in-memory users with BCrypt
-  passwords: operator / auditor / merchant. **Demo credentials only** —
-  in production use a real identity provider and secret management.
+- Cookie sessions for the browser console, HTTP Basic for API clients
+  with real accounts. There are no demo logins: the accounts V4 seeded
+  (`operator`, `auditor`, `merchant`, `platform`) were disabled by
+  V10 — status `DISABLED`, memberships disabled, platform role and
+  sessions/reset/MFA tokens deleted — so none of them can
+  authenticate by cookie or HTTP Basic, on a fresh install or an
+  upgraded one.
 - Roles enforced in the backend with `@PreAuthorize` on controllers:
   writes are OPERATOR-only; exception resolution is OPERATOR-only
   (tightened in Phase 0 — the docs-audit "Contradicted" item, auditor
@@ -17,6 +21,30 @@
 - `MERCHANT_VIEWER` is read-only in v1. Per-merchant data scoping for
   that role (a viewer seeing only their own merchant) is a documented
   limitation, not implemented — see LIMITATIONS.md.
+
+## Demo sandbox (V10)
+- **Per-visitor tenant, no shared credential.** `POST
+  /api/v1/demo/sandbox` (public, POST-only, CSRF-exempt like login)
+  creates a sandbox tenant, seeds sample data through the service
+  layer, and issues a normal session cookie. The sandbox operator
+  has a random username/password that are never returned or logged
+  and holds `OPERATIONS_MANAGER` in that tenant only: no platform
+  role, no other membership, so existing tenant isolation (scoped
+  queries + RLS) is the boundary.
+- **Abuse bounds.** Creation is rate-limited to 5 per hour per
+  client IP (429 `RATE_LIMITED`); a sandbox expires after 24 hours
+  — its session stops authenticating immediately at expiry and an
+  hourly worker purges the tenant and its rows. Inside a sandbox,
+  creation paths cap rows at 200 payments / 20 merchants / 10
+  statement imports (seeded rows included, 409 beyond), statement
+  files at 1,000 rows, and invitations are blocked by a 1-user
+  entitlement.
+- **Purge vs immutability.** Journal rows stay immutable (V8) with
+  one narrow V10 exception: DELETE is allowed only for rows of an
+  expired sandbox tenant, and `tenants.is_sandbox` is immutable
+  after insert so a real tenant can never be flipped into the
+  exception. Audit rows are never deleted; a purged sandbox's audit
+  trace survives it.
 
 ## Multi-factor authentication — TOTP
 - **Scope:** opt-in per user for all roles; **required for
@@ -90,8 +118,9 @@
   code, recovery-code link) and the forced-enrolment step (otpauth
   URI/secret + verify field + recovery codes shown once). The console
   has a Security tab for every signed-in user (enrol/verify/disable,
-  status, unused recovery-code count). Demo users have MFA off by
-  default, so the demo-login buttons work unchanged.
+  status, unused recovery-code count). Sandbox operators have MFA
+  off (their password is random and unknown, so the session cookie
+  is the only credential).
 
 ## Email provider
 - **Providers:** `MailProvider` with two implementations.
@@ -199,14 +228,14 @@
 - Secret scanning (Phase 5): gitleaks 8.24.2 over the worktree and
   full history found 3 findings, all the same committed demo
   credential `operator:operator` (demo scripts + fixture README) —
-  no API keys, tokens or private keys. The demo credential is a live
-  deployment credential and must be rotated (see
-  `docs/SECURITY_SCAN_EXCEPTIONS.md` EX-2); it is not fixed by
-  deleting the lines, because the credential is the seeded demo user.
+  no API keys, tokens or private keys. That credential stopped
+  being a live credential in V10, which disabled the seeded demo
+  accounts; the scripts now use the demo sandbox or an
+  operator-supplied `LF_AUTH`. The historical findings remain in
+  git history, hence the `.gitleaksignore` fingerprints.
   Prevention: `.githooks/pre-commit` runs gitleaks when installed
   (grep fallback otherwise); enable with
-  `git config core.hooksPath .githooks`. Fingerprints of the accepted
-  findings live in `.gitleaksignore` with an expiry (2026-12-20).
+  `git config core.hooksPath .githooks`.
 - **Log redaction (Phase 5).** `LogRedactor` masks password/passwd/
   pwd/secret/token/api_key/auth/cookie/session/csrf in `key=value`,
   `key: value` and JSON forms, Bearer/Basic values, `sk_live_` /
@@ -277,5 +306,6 @@
   `allowCredentials=false`). Tighten to the artifact site's exact
   origin before any real use — see EX-3 in
   `docs/SECURITY_SCAN_EXCEPTIONS.md`.
-- Demo credentials (`operator:operator` etc.) are live on the
-  deployment and must be rotated — see EX-2.
+- Demo credentials were removed in V10 (seeded demo accounts
+  disabled, per-visitor sandbox instead). Until that migration is
+  deployed, the live deployment still has the old demo logins.

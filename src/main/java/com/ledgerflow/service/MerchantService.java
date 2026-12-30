@@ -11,6 +11,7 @@ import com.ledgerflow.repository.TenantEntitlementRepository;
 import com.ledgerflow.security.AuthorizationService;
 import com.ledgerflow.security.MerchantScopeService;
 import com.ledgerflow.security.Permissions;
+import com.ledgerflow.security.SandboxLimits;
 import com.ledgerflow.security.TenantContextHolder;
 import com.ledgerflow.security.TenantContextResolver;
 import org.springframework.data.domain.Page;
@@ -48,6 +49,8 @@ public class MerchantService {
     public MerchantResponse create(CreateMerchantRequest req) {
         UUID tenantId = resolver.resolveTenantId();
         authz.requireWrite(tenantId, Permissions.MERCHANTS_CREATE);
+        authz.requireSandboxCapacity(tenantId, "merchants",
+            merchantRepository.countByTenantId(tenantId), SandboxLimits.MAX_MERCHANTS);
         TenantEntitlement ent = entitlementRepository.findByTenantId(tenantId).orElse(null);
         if (ent != null && ent.getMaxMerchants() != null
                 && merchantRepository.countByTenantId(tenantId) >= ent.getMaxMerchants()) {

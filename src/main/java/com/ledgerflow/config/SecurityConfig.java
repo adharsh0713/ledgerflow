@@ -8,6 +8,7 @@ import com.ledgerflow.security.SessionAuthenticationFilter;
 import com.ledgerflow.security.TenantContextFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -31,15 +32,16 @@ import java.util.List;
  *   <li>Merchant-scoped API credential: HTTP Basic with an {@code ak_}
  *       username (SAAS §3.4).</li>
  *   <li>HTTP Basic with DB-backed user credentials — KEPT for API clients.
- *       A separate artifact site calls the live API with HTTP Basic
- *       operator credentials; removing Basic would break it. Basic is
+ *       API clients call the live API with HTTP Basic DB credentials;
+ *       removing Basic would break them. Basic is
  *       for API use; the browser console uses cookie sessions and never
  *       stores credentials in sessionStorage any more.</li>
  * </ol>
  *
  * Sessions are server-side rows, not HttpSession, so the policy stays
- * STATELESS. Demo logins (operator/auditor/merchant/platform) are seeded
- * DB users in the default tenant — demo-only, see docs/SECURITY.md.
+ * STATELESS. There are no demo logins: V10 disabled the seeded demo
+ * accounts, and the demo is a per-visitor sandbox tenant created by
+ * POST /api/v1/demo/sandbox (see SandboxService, docs/SECURITY.md).
  */
 @Configuration
 @EnableMethodSecurity
@@ -64,6 +66,9 @@ public class SecurityConfig {
                     "/og-image.png", "/robots.txt").permitAll()
                 .requestMatchers("/api/v1/auth/login", "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password").permitAll()
+                // Per-visitor demo sandbox (V10): pre-auth like login.
+                // POST only — no other method on this path is public.
+                .requestMatchers(HttpMethod.POST, "/api/v1/demo/sandbox").permitAll()
                 // MFA challenge endpoints: the caller
                 // holds no session yet, so the challenge token itself is
                 // the credential. Enrol/verify with a session are still

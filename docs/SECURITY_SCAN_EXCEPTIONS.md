@@ -72,23 +72,15 @@ current platform.
   `7655579`, `0f176d0`); gitleaks 8.24.2, 2026-12-06.
 - **Affected path:** demo scripts and fixture README quoting
   `operator:operator` in a curl command.
-- **Exploitability:** real, not theoretical. `operator:operator`
-  (and `auditor/auditor`, `merchant/merchant`) are the seeded demo
-  users in the V4 migration and are live credentials on the deployed
-  app. Anyone who can reach the deployed URL can log in as OPERATOR
-  with full operator rights. The saving facts are narrow: the app is
-  a demo with simulated money, no real customer data, and the
-  credentials are documented as demo-only in `docs/SECURITY.md`.
-- **Compensating controls:** none that reduce the exposure — the
-  demo users are the access. The only real fix is rotation.
-- **Required action (not done in Phase 5):** rotate the seeded demo
-  users' passwords — change the BCrypt hashes in the V4 seed (and in
-  the live DB rows), update the three demo-script/README references,
-  and re-scan history. This cannot be done from the development environment (no write
-  access to the live DB; the live deployment is the maintainer's).
-- **Owner:** maintainer. **Expiry:** 2026-12-20 (two weeks from
-  Phase 5). If not rotated by then, remove the demo users from the
-  live deployment instead.
+- **Exploitability (historical):** the seeded demo users were live
+  credentials on the deployed app until V10 disabled them in code.
+  Until V10 is deployed, the live deployment still has the old demo
+  logins; after that deploy the credential authenticates nowhere.
+- **Resolution:** migration V10 disables the seeded demo accounts
+  and the demo is a per-visitor sandbox tenant with no shared
+  credential. The scripts no longer contain the credential; the
+  gitleaks fingerprints stay for the historical commits.
+- **Owner:** maintainer. **Expiry:** on the V10 deploy.
 
 ## EX-3 — CORS wildcard (`SecurityConfig`, `List.of("*")`)
 

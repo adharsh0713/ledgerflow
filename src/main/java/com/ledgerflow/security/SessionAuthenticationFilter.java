@@ -2,6 +2,7 @@ package com.ledgerflow.security;
 
 import com.ledgerflow.domain.UserSession;
 import com.ledgerflow.exception.PoolExhaustionDetector;
+import com.ledgerflow.repository.TenantRepository;
 import com.ledgerflow.repository.UserSessionRepository;
 import com.ledgerflow.service.IdempotencyService;
 import jakarta.servlet.FilterChain;
@@ -26,7 +27,12 @@ import java.time.Instant;
  * Sets request attributes lf.sessionAuth / lf.sessionId / lf.sessionTenant
  * for the CSRF and tenant-context filters downstream.
  *
- * <p>when the database connection pool is exhausted
+ * <p>Demo sandbox sessions (V10): a session whose selected tenant is
+ * an expired sandbox authenticates nothing, even before the hourly
+ * purge deletes the tenant — expiry is enforced lazily here, at the
+ * first request after the TTL, not only by the cleanup worker.
+ *
+ * <p>When the database connection pool is exhausted
  * mid-filter (session lookup or user load), the filter writes 503
  * {@code POOL_EXHAUSTED} in the standard error shape, the same code
  * and message as the handler path — it does not fall through to a
@@ -44,11 +50,22 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
 
     private final UserSessionRepository sessionRepository;
     private final AppUserDetailsService userDetailsService;
+    private final TenantRepository tenantRepository;
 
     public SessionAuthenticationFilter(UserSessionRepository sessionRepository,
-                                       AppUserDetailsService userDetailsService) {
+                                       AppUserDetailsService userDetailsService,
+                                       TenantRepository tenantRepository) {
         this.sessionRepository = sessionRepository;
         this.userDetailsService = userDetailsService;
+        this.tenantRepository = tenantRepository;
+    }
+
+    /** True when the session's tenant is a demo sandbox past its TTL. */
+    private boolean isExpiredSandboxSession(UserSession session) {
+        if (session.getCurrentTenantId() == null) return false;
+        return tenantRepository.findById(session.getCurrentTenantId())
+            .map(t -> t.isExpiredSandbox(Instant.now()))
+            .orElse(false);
     }
 
     @Override
@@ -58,8 +75,10 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
         if (rawToken != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             String hash = IdempotencyService.sha256Hex(rawToken);
             UserSession session;
+            boolean expiredSandbox;
             try {
                 session = sessionRepository.findByTokenHash(hash).orElse(null);
+                expiredSandbox = session != null && isExpiredSandboxSession(session);
             } catch (RuntimeException ex) {
                 if (PoolExhaustionDetector.isPoolExhaustion(ex)) {
                     // the pool died mid-filter, before
@@ -71,7 +90,7 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
                 }
                 throw ex;
             }
-            if (session != null && session.isUsable()) {
+            if (session != null && session.isUsable() && !expiredSandbox) {
                 try {
                     UserDetails principal = userDetailsService.loadUserById(session.getUserId());
                     if (principal.isEnabled()) {

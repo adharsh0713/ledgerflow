@@ -299,7 +299,8 @@ class TenantIsolationIntegrationTest {
         // dark-mode toggle is dead on the landing and login pages and
         // the persisted theme never applies before sign-in.
         for (String path : new String[] {"/", "/index.html", "/login.html",
-                "/console.html", "/app.js", "/theme.js", "/styles.css"}) {
+                "/console.html", "/app.js", "/theme.js", "/styles.css",
+                "/og-image.png", "/robots.txt"}) {
             mockMvc.perform(get(path)).andExpect(status().isOk());
         }
     }

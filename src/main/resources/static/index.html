@@ -4,7 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LedgerFlow · Merchant settlement and reconciliation</title>
-<meta name="description" content="LedgerFlow is a simulated settlement workspace for payment processors: merchants, payments, a balanced double entry ledger, settlements and deterministic reconciliation.">
+<meta name="description" content="LedgerFlow is a simulated merchant settlement and reconciliation engine: payments on a balanced double-entry ledger, deterministic settlement batches and statement reconciliation. Java, Spring Boot, PostgreSQL.">
+<link rel="canonical" href="https://ledgerflow.antideploy.app/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LedgerFlow">
+<meta property="og:title" content="LedgerFlow · Merchant settlement and reconciliation">
+<meta property="og:description" content="Simulated merchant settlement and reconciliation engine: payments on a balanced double-entry ledger, deterministic settlement batches and statement reconciliation. Java, Spring Boot, PostgreSQL.">
+<meta property="og:url" content="https://ledgerflow.antideploy.app/">
+<meta property="og:image" content="https://ledgerflow.antideploy.app/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="LedgerFlow — merchant settlement and reconciliation, one capture posted as a balanced double-entry journal">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="LedgerFlow · Merchant settlement and reconciliation">
+<meta name="twitter:description" content="Simulated merchant settlement and reconciliation engine: payments on a balanced double-entry ledger, deterministic settlement batches and statement reconciliation. Java, Spring Boot, PostgreSQL.">
+<meta name="twitter:image" content="https://ledgerflow.antideploy.app/og-image.png">
 <meta name="theme-color" content="#FAF9F6">
 <script>(function(){try{var t=localStorage.getItem('ledgerflow-theme');if(t!=='dark'&&t!=='light'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='dark'?'#131209':'#FAF9F6');}catch(e){}})();</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%230F6B4F'/%3E%3Crect x='10' y='8' width='7' height='18' rx='2' fill='white'/%3E%3Crect x='23' y='8' width='7' height='18' rx='2' fill='%23E3F2EC'/%3E%3Crect x='10' y='29' width='20' height='2' fill='%23E3B341'/%3E%3C/svg%3E">
@@ -43,7 +57,7 @@
           <a class="btn btn-secondary btn-lg" href="#how">See how it works</a>
         </div>
         <div class="proof-strip" aria-label="Measured results">
-          <div><strong>333</strong><span>Unit tests, 0 failures</span></div>
+          <div><strong>335</strong><span>Unit tests, 0 failures</span></div>
           <div><strong>3.80s</strong><span>10,000 row import, median</span></div>
           <div><strong>231ms</strong><span>k6 p95, 10 users, 770 requests in 1 minute, create, authorize and capture</span></div>
         </div>

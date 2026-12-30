@@ -16,14 +16,24 @@ batches, and CSV statement reconciliation.
 
 ![LedgerFlow console overview with server-side aggregates](docs/assets/console-overview.png)
 
-## Live deployment
+## Live demo
 
 **https://ledgerflow.antideploy.app**
 
+Click **Try the demo**: it creates a private sandbox workspace just
+for you — sample merchants, payments across states, a settlement
+batch and a statement import with exceptions to resolve — and signs
+you into the full console as operations manager. There is no shared
+demo login and no password to type; your sandbox is isolated from
+every other visitor and **expires after 24 hours**, when it is
+deleted.
+
 The live deployment can lag this repository: features land here through
-issues and pull requests first, and deploys are manual. The demo runs
-on a free tier that sleeps when idle, so the first load can take
-**20–60 seconds** to wake. That is the cold start, not an outage.
+issues and pull requests first, and deploys are manual, so the sandbox
+above is available on the deployment only once this change is deployed.
+The demo runs on a free tier that sleeps when idle, so the first load
+can take **20–60 seconds** to wake. That is the cold start, not an
+outage.
 
 ## How it works
 
@@ -68,7 +78,7 @@ flowchart LR
     Browser["Browser console<br/>(static HTML/CSS/JS, light + dark)"]
     API["Spring Boot API<br/>/api/v1, cookie sessions + CSRF"]
     Services["Domain services<br/>payments · ledger · settlement<br/>reconciliation · idempotency · auth"]
-    DB[("PostgreSQL 16<br/>Flyway V1–V9, RLS")]
+    DB[("PostgreSQL 16<br/>Flyway V1–V10, RLS")]
     Outbox["Outbox worker<br/>retries with backoff"]
 
     Browser --> API --> Services --> DB
@@ -79,7 +89,7 @@ flowchart LR
 | --- | --- |
 | Language / runtime | Java 17 |
 | Framework | Spring Boot 4.2.1 (Web, Data JPA, Security, Actuator) |
-| Database | PostgreSQL 16, Flyway migrations V1–V9 |
+| Database | PostgreSQL 16, Flyway migrations V1–V10 |
 | Frontend | Static HTML/CSS/JS served by the app, no build step |
 | Tests | JUnit 5, Testcontainers (real PostgreSQL) |
 | CI/CD | GitHub Actions; manual, gated deploy to Antideploy |
@@ -126,11 +136,11 @@ mvn test -Dtest='!LedgerFlowIntegrationTest,!TenantIsolationIntegrationTest,!Rel
 bash demo/demo.sh
 ```
 
-Runs the walkthrough against a local instance with the seeded demo
-accounts, then inside it creates a merchant, runs three payments
-through authorize and capture, builds a settlement, imports a
-statement, reconciles it, shows the exception queue, then re-imports
-the same file to prove idempotency. The script is rerunnable. Sample statements (clean, mismatch, malformed) live in
+Starts a demo sandbox (no credentials needed), then inside it creates
+a merchant, runs three payments through authorize and capture, builds
+a settlement, imports a statement, reconciles it, shows the exception
+queue, then re-imports the same file to prove idempotency. The script
+is rerunnable. Sample statements (clean, mismatch, malformed) live in
 [`data/samples/`](data/samples/).
 
 Statement CSV format — the header is exact:
@@ -180,6 +190,10 @@ Tenant roles: `TENANT_OWNER`, `TENANT_ADMIN`, `OPERATIONS_MANAGER`,
     only barrier.
   - CORS is still wildcard (`allowCredentials=false`); tighten to
     an exact origin before any real use.
+  - There are no demo credentials: the seeded demo accounts were
+    disabled in V10 and the demo is a per-visitor sandbox tenant
+    (24 h TTL, creation rate limit, row caps — see
+    [SECURITY.md](docs/SECURITY.md)).
 - Supply chain: pinned dependencies, CycloneDX SBOM in
   [`sbom/`](sbom/), secret scanning over worktree and history in CI —
   [SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md)
@@ -230,8 +244,8 @@ src/main/java/com/ledgerflow/
   web/           REST controllers under /api/v1
   fixtures/      synthetic data generator CLI
 src/main/resources/
-  db/migration/  Flyway V1–V9 (schema, seed, indexes, tenancy,
-                 reliability, performance, immutability, MFA)
+  db/migration/  Flyway V1–V10 (schema, seed, indexes, tenancy,
+                 reliability, performance, immutability, MFA, sandbox)
   static/        console, login, landing (light + dark)
 src/test/java/   unit tests + 7 Testcontainers integration classes
 data/samples/    clean / mismatch / malformed statement CSVs

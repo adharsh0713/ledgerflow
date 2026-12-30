@@ -58,5 +58,6 @@ None yet. When the walkthrough is executed, capture: (1) the operator
 console Overview tab in the `fx-demo-acme` workspace, (2) the
 ACME-RETAIL ledger view, (3) the Exceptions tab after the mismatch
 import. Screenshots must be from the actually running build and must
-not contain secrets (demo credentials are fine to show as the seeded
-demo logins; no real credentials exist in this project).
+not contain secrets (there are no demo logins any more — V10 replaced
+them with per-visitor sandboxes; no real credentials exist in this
+project).

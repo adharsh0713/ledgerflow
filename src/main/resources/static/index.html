@@ -53,9 +53,11 @@
         <h1 class="heading-1 hero-heading">Settlement and reconciliation,<br>finally in one place.</h1>
         <p class="hero-sub">LedgerFlow is a workspace for payment processors. Add merchants, capture simulated payments, watch every rupee post to a balanced double entry ledger, settle what is owed, and reconcile bank statements without a spreadsheet.</p>
         <div class="hero-actions">
-          <a class="btn btn-primary btn-lg" href="/login.html">Sign in to the console</a>
+          <button type="button" class="btn btn-primary btn-lg" data-demo-sandbox>Try the demo</button>
           <a class="btn btn-secondary btn-lg" href="#how">See how it works</a>
         </div>
+        <p class="caption-2 muted">No account and no shared login: the demo creates a private sandbox workspace with sample merchants, payments, a settlement and a statement to reconcile. It expires after 24 hours.</p>
+        <p class="error-text" role="alert" data-demo-error hidden></p>
         <div class="proof-strip" aria-label="Measured results">
           <div><strong>335</strong><span>Unit tests, 0 failures</span></div>
           <div><strong>3.80s</strong><span>10,000 row import, median</span></div>
@@ -129,22 +131,20 @@
   <section class="section section-alt" id="roles">
     <div class="section-inner">
       <h2 class="heading-3">Who it is for</h2>
-      <p class="body-3 muted section-lead">Everyone signs in through the same door, but each role opens a different workspace. Pick a role and sign in with the demo login. No signup.</p>
+      <p class="body-3 muted section-lead">Each role opens a different workspace. The demo sandbox signs you in as operations, with the full console; auditor and merchant portal are roles a workspace admin assigns to real accounts.</p>
       <div class="role-list">
         <article class="role-row">
           <h3 class="title-2">Operations</h3>
           <p class="body-3">The full workspace. Create merchants, run payments through authorize and capture, build settlements, import statements and resolve exceptions.</p>
-          <a class="btn btn-secondary" href="/login.html?user=operator">Sign in as operator</a>
+          <button type="button" class="btn btn-secondary" data-demo-sandbox>Try the demo</button>
         </article>
         <article class="role-row">
           <h3 class="title-2">Auditor</h3>
           <p class="body-3">A read only view of the same records: payments, ledger entries, settlements and exceptions, with nothing to change and nothing to approve.</p>
-          <a class="btn btn-secondary" href="/login.html?user=auditor">Sign in as auditor</a>
         </article>
         <article class="role-row">
           <h3 class="title-2">Merchant portal</h3>
           <p class="body-3">One merchant, only their data. Captured and refunded amounts, net payable, their settlements and their own ledger statement.</p>
-          <a class="btn btn-secondary" href="/login.html?user=merchant">Sign in as merchant</a>
         </article>
       </div>
     </div>
@@ -181,8 +181,10 @@
   <section class="final-cta">
     <div class="section-inner">
       <h2 class="heading-3">Open the console</h2>
-      <p class="body-3 muted">Sign in as operator, auditor or merchant and see the workspace for that role.</p>
-      <a class="btn btn-primary btn-lg" href="/login.html">Sign in to the console</a>
+      <p class="body-3 muted">Start a private demo sandbox with sample data, or sign in with your own account.</p>
+      <button type="button" class="btn btn-primary btn-lg" data-demo-sandbox>Try the demo</button>
+      <a class="btn btn-secondary btn-lg" href="/login.html">Sign in</a>
+      <p class="error-text" role="alert" data-demo-error hidden></p>
     </div>
   </section>
 </main>
@@ -194,6 +196,7 @@
 </footer>
 
 <script src="/theme.js"></script>
+<script src="/app.js"></script>
 <script>
 (function () {
   var el = document.getElementById('tagline-text');

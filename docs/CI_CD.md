@@ -52,7 +52,7 @@ settings by the maintainer. It is never committed.
   run it.
 - The secret scan proves no known secret patterns are present
   outside the accepted findings in `.gitleaksignore`. The seeded
-  demo accounts (migration V4) are documented demo-only credentials
-  and are scheduled for removal; until then they are an accepted,
-  recorded exception, not a hidden one. See
-  `docs/SECURITY_SCAN_EXCEPTIONS.md` EX-2.
+  demo accounts were disabled by migration V10 and the demo is a
+  per-visitor sandbox tenant; the historical demo credential remains
+  in git history, hence the accepted fingerprints. Until V10 is
+  deployed, the live deployment still has the old demo logins.

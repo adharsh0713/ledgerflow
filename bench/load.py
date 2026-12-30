@@ -14,9 +14,12 @@ Usage:
       --merchant-id <id> --vus 25 --seconds 120
   python3 bench/load.py --base http://127.0.0.1:8080 --mode create \
       --merchant-id <id> --vus 10 --seconds 120
-Auth: Basic operator:operator (demo seed user).
+Auth: HTTP Basic from LF_AUTH=user:password (a real account in the
+target tenant; the seeded demo logins were removed in V10, and a demo
+sandbox is capped at 200 payments so it cannot drive a load test).
 """
 import argparse
+import os
 import base64
 import json
 import statistics
@@ -27,7 +30,11 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-AUTH = "Basic " + base64.b64encode(b"operator:operator").decode()
+_lf_auth = os.environ.get("LF_AUTH")
+if not _lf_auth:
+    sys.exit("Set LF_AUTH=user:password for a real account in the target tenant "
+             "(demo logins were removed in V10)")
+AUTH = "Basic " + base64.b64encode(_lf_auth.encode()).decode()
 
 
 def req(base, method, path, body=None, key=None):

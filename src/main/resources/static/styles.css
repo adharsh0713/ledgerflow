@@ -145,12 +145,6 @@ button:disabled { cursor: not-allowed; opacity: 0.6; }
 .btn-block { width: 100%; }
 .btn-sm { padding: 4px 8px; font-size: 14px; line-height: 20px; }
 .btn-lg { padding: 12px 24px; font-size: 18px; line-height: 28px; }
-.chip-btn {
-  border: 1px solid var(--border); background: var(--surface); color: var(--ink); border-radius: 999px;
-  padding: 8px 12px; font-size: 14px; line-height: 20px; font-weight: 600;
-  transition: background 300ms var(--curve), border-color 300ms var(--curve);
-}
-.chip-btn:hover { background: var(--accent-soft); border-color: var(--accent-text); }
 .theme-toggle {
   border: 1px solid var(--border); background: var(--surface); color: var(--ink); border-radius: 999px;
   padding: 4px 12px; font-size: 14px; line-height: 20px; font-weight: 600;
@@ -298,8 +292,8 @@ td.num, th.num { text-align: right; font-family: "Geist Mono", ui-monospace, mon
   font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.08em;
   text-transform: uppercase; color: var(--accent-text); margin: 0 0 12px;
 }
-.demo-logins { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.demo-logins .caption-2 { width: 100%; }
+.demo-sandbox { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.demo-sandbox .caption-2 { width: 100%; }
 .back-link { color: var(--accent-text); text-decoration: none; font-size: 14px; line-height: 20px; font-weight: 600; }
 .back-link:hover { text-decoration: underline; }
 .exit-row { margin-top: 16px; }

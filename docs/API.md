@@ -1,11 +1,30 @@
 # LedgerFlow — API Reference
 
-Base: `http://localhost:8080/api/v1`. Auth: HTTP Basic.
-Demo users: `operator/operator` (OPERATOR), `auditor/auditor` (AUDITOR),
-`merchant/merchant` (MERCHANT_VIEWER). All errors share one shape:
+Base: `http://localhost:8080/api/v1`. Auth: cookie session (browser
+console) or HTTP Basic with a real account (API clients). There are
+no demo users: the seeded demo logins were disabled in V10, and the
+demo is a per-visitor sandbox (below). All errors share one shape:
 `{timestamp, status, error, message, path}` — and errors raised as
 `ApiException` with a stable code also carry `code`
 (e.g. `IDEMPOTENCY_IN_PROGRESS`, `IDEMPOTENCY_MISMATCH`).
+
+## Demo sandbox (V10)
+
+- `POST /api/v1/demo/sandbox` (public, no body, pre-auth like login)
+  → 200 `{me, csrfToken, currentTenantId}` + `Set-Cookie: LF_SESSION`,
+  the same shape as login. Creates a fresh sandbox tenant seeded
+  through the service layer (3 merchants, 8 payments across states,
+  one settlement batch, one statement import with two open
+  exceptions) and signs the caller in as its operations manager.
+  The sandbox operator's username/password are random and never
+  returned; the cookie is the only credential. No platform role, no
+  membership in any other tenant.
+- Limits: 5 creations per hour per client IP (429 `RATE_LIMITED`
+  beyond that); the sandbox expires after 24 hours (session stops
+  authenticating, tenant and its data are purged); inside a sandbox
+  at most 200 payments, 20 merchants and 10 statement imports
+  (409 beyond that, seeded rows included), and statement files are
+  capped at 1,000 rows.
 
 ## Authentication & MFA (TOTP, MFA)
 

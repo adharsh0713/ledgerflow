@@ -127,10 +127,11 @@
   returns 0 OSV records for the pinned versions. That is a scan
   result at a point in time, not a guarantee; the monthly re-scan
   cadence in `docs/SUPPLY_CHAIN.md` still applies.
-- **Demo credentials are live on the deployment (Phase 5).**
-  `operator:operator` (and `auditor/auditor`, `merchant/merchant`)
-  are the seeded demo users and were found committed in git history
-  by gitleaks. Rotation is open work — see
+- **Demo credentials removed in V10.** The seeded demo users were
+  disabled by migration V10 and the demo is a per-visitor sandbox;
+  the historical credential remains in git history (gitleaks
+  fingerprints in `.gitleaksignore`). Until V10 is deployed, the
+  live deployment still has the old demo logins — see
   `docs/SECURITY_SCAN_EXCEPTIONS.md` EX-2.
 - **CORS is still wildcard (Phase 5).** `SecurityConfig` allows
   `List.of("*")` with `allowCredentials=false`. Tighten to the

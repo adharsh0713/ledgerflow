@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · LedgerFlow Console</title>
-<meta name="description" content="Sign in to the LedgerFlow console as operator, auditor or merchant.">
+<meta name="description" content="Sign in to the LedgerFlow console, or start a private demo sandbox with sample data.">
 <meta name="theme-color" content="#FAF9F6">
 <script>(function(){try{var t=localStorage.getItem('ledgerflow-theme');if(t!=='dark'&&t!=='light'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='dark'?'#131209':'#FAF9F6');}catch(e){}})();</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%230F6B4F'/%3E%3Crect x='10' y='8' width='7' height='18' rx='2' fill='white'/%3E%3Crect x='23' y='8' width='7' height='18' rx='2' fill='%23E3F2EC'/%3E%3Crect x='10' y='29' width='20' height='2' fill='%23E3B341'/%3E%3C/svg%3E">
@@ -28,7 +28,7 @@
     <p><a class="back-link" href="/">&larr; Back to the LedgerFlow home page</a></p>
     <p class="login-eyebrow">LedgerFlow Console</p>
     <h1 class="heading-3">Sign in to the console</h1>
-    <p class="body-3 muted">Use one of the demo logins. Operator can write, auditor is read only, merchant login opens one merchant portal. Sign in uses a server side session cookie. Only your light or dark choice is stored in this browser.</p>
+    <p class="body-3 muted">Sign in with your account. Sign in uses a server side session cookie. Only your light or dark choice is stored in this browser.</p>
     <form id="login-form" novalidate>
       <label class="field">
         <span class="field-label">Username</span>
@@ -141,11 +141,11 @@
       <pre id="mfa-recovery-codes" class="code-block"></pre>
       <button class="btn btn-primary btn-block" type="button" id="mfa-codes-done">I have saved them, continue to the console</button>
     </div>
-    <div class="demo-logins">
-      <p class="caption-2">Demo logins, no signup needed</p>
-      <button type="button" class="chip-btn" data-user="operator" data-pass="operator">Sign in as operator</button>
-      <button type="button" class="chip-btn" data-user="auditor" data-pass="auditor">Sign in as auditor</button>
-      <button type="button" class="chip-btn" data-user="merchant" data-pass="merchant">Sign in as merchant</button>
+    <div class="demo-sandbox">
+      <p class="caption-2">Just exploring? No account needed.</p>
+      <button type="button" class="btn btn-primary btn-block" data-demo-sandbox>Try the demo</button>
+      <p class="caption-2 muted">The demo creates a private sandbox workspace with sample merchants, payments, a settlement and a statement to reconcile. It expires after 24 hours, and nothing in it is shared with other visitors.</p>
+      <p class="error-text" role="alert" data-demo-error hidden></p>
     </div>
   </main>
 </div>

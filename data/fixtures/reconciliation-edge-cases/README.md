@@ -51,10 +51,11 @@ tenant whose capture date falls in the file's value-date window
 ## Importing
 
 ```bash
-curl -u operator:operator -X POST http://localhost:8080/api/v1/reconciliation/imports \
+curl -u "$LF_AUTH" -X POST http://localhost:8080/api/v1/reconciliation/imports \
   -F "file=@data/fixtures/reconciliation-edge-cases/exact-match.csv"
 ```
 
 Imports run in the tenant selected by the caller's session/workspace
-(the `fx-edge-recon` tenant for the fixture operator). Re-importing the
+(the `fx-edge-recon` tenant; `LF_AUTH=user:password` for a local
+account in that tenant — the seeded demo logins were removed in V10). Re-importing the
 same file replays it (`replayed: true`) — see DEMO-015.

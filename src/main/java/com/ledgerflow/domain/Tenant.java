@@ -7,6 +7,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.time.Instant;
+
 /**
  * A customer organisation (processor) workspace. A tenant owns merchants,
  * users (via memberships), payments, ledger, settlements and reconciliation
@@ -43,7 +45,25 @@ public class Tenant extends BaseEntity {
     @Column(name = "refund_approval_threshold_paise", nullable = false)
     private long refundApprovalThresholdPaise = 500_000L;
 
+    /**
+     * Per-visitor demo sandbox tenant (V10). Immutable after insert
+     * (DB trigger): a real tenant can never become a sandbox and a
+     * sandbox can never become a real tenant.
+     */
+    @Column(name = "is_sandbox", nullable = false)
+    private boolean sandbox = false;
+
+    /** Sandbox expiry (creation + 24 h); null for real tenants. */
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
+    /** True when this is a sandbox whose TTL has passed at {@code now}. */
+    public boolean isExpiredSandbox(Instant now) {
+        return sandbox && expiresAt != null && !expiresAt.isAfter(now);
+    }
+
     public boolean writesAllowed() {
+        if (isExpiredSandbox(Instant.now())) return false;
         return "TRIAL".equals(status) || "ACTIVE".equals(status) || "PAST_DUE".equals(status);
     }
 }

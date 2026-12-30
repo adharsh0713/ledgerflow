@@ -60,7 +60,8 @@ public class SecurityConfig {
             .authorizeHttpRequests(a -> a
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers("/", "/index.html", "/login.html", "/console.html",
-                    "/app.js", "/theme.js", "/styles.css", "/favicon.ico").permitAll()
+                    "/app.js", "/theme.js", "/styles.css", "/favicon.ico",
+                    "/og-image.png", "/robots.txt").permitAll()
                 .requestMatchers("/api/v1/auth/login", "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password").permitAll()
                 // MFA challenge endpoints: the caller

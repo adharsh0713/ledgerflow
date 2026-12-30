@@ -47,7 +47,9 @@ public class FixtureResetService {
      * {@code tenant_id} column (V4 added it to all tenant-owned tables;
      * V6's payout_attempts/outbox_events were created with it).
      */
-    static final List<String> TENANT_TABLES_IN_DELETE_ORDER = List.of(
+    /** Shared with SandboxCleanupWorker, which purges expired demo
+     *  sandbox tenants in the same FK-safe order. */
+    public static final List<String> TENANT_TABLES_IN_DELETE_ORDER = List.of(
         "reconciliation_matches",
         "reconciliation_exceptions",
         "statement_lines",

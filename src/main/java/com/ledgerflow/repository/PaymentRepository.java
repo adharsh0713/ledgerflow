@@ -22,6 +22,8 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     Optional<Payment> findByTenantIdAndId(UUID tenantId, UUID id);
 
+    long countByTenantId(UUID tenantId);
+
     Optional<Payment> findByTenantIdAndMerchantIdAndMerchantReference(
             UUID tenantId, UUID merchantId, String merchantReference);
 

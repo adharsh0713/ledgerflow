@@ -12,6 +12,10 @@ spring:
     enabled: true
 
 ledgerflow:
+  sandbox:
+    # No scheduled purge mid-test; SandboxIntegrationTest calls
+    # purgeExpired() directly.
+    cleanup-enabled: false
   outbox:
     # The worker must not run in Spring-context tests: polling could
     # claim/process events mid-test and break the outbox-count

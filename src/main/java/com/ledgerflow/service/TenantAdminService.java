@@ -116,6 +116,29 @@ public class TenantAdminService {
     @Transactional
     public TenantResponse createTenant(String slug, String name, String timezone,
                                        String contactEmail) {
+        return createTenantInternal(slug, name, timezone, contactEmail, false, null);
+    }
+
+    /**
+     * Per-visitor demo sandbox tenant (V10): same creation path as a
+     * real tenant (entitlement row, chart of accounts, audit), but
+     * flagged is_sandbox with an expiry at insert time — the flag is
+     * immutable afterwards (DB trigger), so it must be set here, on
+     * the INSERT, never by a later update. No owner membership is
+     * added for the caller: SandboxService creates the sandbox's own
+     * operator user and membership. The caller must therefore run
+     * with no authenticated principal (SandboxService clears the
+     * security context), or the visitor's real account would become
+     * TENANT_OWNER of the sandbox.
+     */
+    @Transactional
+    public TenantResponse createSandboxTenant(String slug, String name, Instant expiresAt) {
+        return createTenantInternal(slug, name, "Asia/Kolkata", null, true, expiresAt);
+    }
+
+    private TenantResponse createTenantInternal(String slug, String name, String timezone,
+                                                String contactEmail, boolean sandbox,
+                                                Instant expiresAt) {
         var principal = TenantContextResolver.currentPrincipal();
         String cleanSlug = slug.toLowerCase().replaceAll("[^a-z0-9-]", "-");
         if (tenantRepository.findBySlug(cleanSlug).isPresent()) {
@@ -127,6 +150,8 @@ public class TenantAdminService {
         tenant.setStatus("ACTIVE");
         tenant.setTimezone(timezone == null || timezone.isBlank() ? "Asia/Kolkata" : timezone);
         tenant.setContactEmail(contactEmail);
+        tenant.setSandbox(sandbox);
+        tenant.setExpiresAt(expiresAt);
         tenant = tenantRepository.save(tenant);
         TenantEntitlement ent = new TenantEntitlement();
         ent.setTenantId(tenant.getId());

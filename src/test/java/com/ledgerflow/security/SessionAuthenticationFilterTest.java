@@ -1,6 +1,7 @@
 package com.ledgerflow.security;
 
 import com.ledgerflow.domain.UserSession;
+import com.ledgerflow.repository.TenantRepository;
 import com.ledgerflow.repository.UserSessionRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
@@ -42,8 +43,9 @@ class SessionAuthenticationFilterTest {
 
     private final UserSessionRepository sessionRepository = mock(UserSessionRepository.class);
     private final AppUserDetailsService userDetailsService = mock(AppUserDetailsService.class);
+    private final TenantRepository tenantRepository = mock(TenantRepository.class);
     private final SessionAuthenticationFilter filter =
-        new SessionAuthenticationFilter(sessionRepository, userDetailsService);
+        new SessionAuthenticationFilter(sessionRepository, userDetailsService, tenantRepository);
 
     @BeforeEach
     void clearSecurityContext() {

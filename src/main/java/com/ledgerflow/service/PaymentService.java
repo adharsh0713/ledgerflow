@@ -21,6 +21,7 @@ import com.ledgerflow.repository.RefundApprovalRepository;
 import com.ledgerflow.security.AuthorizationService;
 import com.ledgerflow.security.MerchantScopeService;
 import com.ledgerflow.security.Permissions;
+import com.ledgerflow.security.SandboxLimits;
 import com.ledgerflow.security.TenantContextResolver;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -111,6 +112,8 @@ public class PaymentService {
     public CommandResult<PaymentResponse> createPayment(CreatePaymentRequest req, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.PAYMENTS_CREATE);
+        authz.requireSandboxCapacity(tenantId, "payments",
+            paymentRepository.countByTenantId(tenantId), SandboxLimits.MAX_PAYMENTS);
         scope.requireMerchantAccess(tenantId, req.merchantId());
         String currency = req.currency() == null ? Money.CURRENCY : req.currency();
         String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(

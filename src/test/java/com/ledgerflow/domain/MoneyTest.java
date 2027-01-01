@@ -62,16 +62,25 @@ class MoneyTest {
     }
 
     /**
-     * Split-refund rounding (Phase 2, docs/ACCOUNTING_POLICY.md): the fee
-     * reversal is computed per refund call at 2% half-up, NOT on the
-     * refunded total. Two 25-paise refunds reverse 1 paise of fee each
-     * (2 total), while fee-on-total(50) would be 1. This divergence is
-     * the defined policy, not a bug: each refund is priced on its own.
+     * Split-refund rounding (audit LF-006, docs/ACCOUNTING_POLICY.md):
+     * each refund call reverses the increase in the CUMULATIVE fee
+     * refund, so split refunds reverse the same total as one refund
+     * of the same sum. Two 25-paise refunds reverse 1 then 0 (total 1
+     * = feeFor(50)); pricing each slice on its own reversed 1 + 1 = 2
+     * and stranded a 1-paise merchant-payable residual.
      */
     @Test
-    void splitRefundFeeReversalIsPerCallNotOnTotal() {
-        assertEquals(1, Money.feeRefundFor(25));
-        assertEquals(2, Money.feeRefundFor(25) + Money.feeRefundFor(25));
-        assertEquals(1, Money.feeFor(50));
+    void splitRefundFeeReversalIsCumulativeAware() {
+        assertEquals(1, Money.feeRefundForSlice(0, 25));
+        assertEquals(0, Money.feeRefundForSlice(25, 25));
+        assertEquals(Money.feeFor(50),
+            Money.feeRefundForSlice(0, 25) + Money.feeRefundForSlice(25, 25));
+        // A single full refund reverses the whole fee, as before.
+        assertEquals(200, Money.feeRefundForSlice(0, 10_000));
+        // Slices of a larger refund sum to fee-on-total.
+        long total = Money.feeRefundForSlice(0, 2_500)
+            + Money.feeRefundForSlice(2_500, 2_500)
+            + Money.feeRefundForSlice(5_000, 5_000);
+        assertEquals(Money.feeRefundFor(10_000), total);
     }
 }

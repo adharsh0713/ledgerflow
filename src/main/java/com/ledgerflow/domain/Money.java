@@ -61,9 +61,32 @@ public final class Money {
         return (amountPaise * FEE_PERCENT + 50) / 100;
     }
 
-    /** Fee refunded when part of a capture is refunded: same 2% on the refund. */
+    /**
+     * Total fee refunded for a cumulative refunded amount: same 2% on
+     * the refunded total. Settlement and net-payable math are defined
+     * on this cumulative figure, so the ledger must reverse exactly
+     * this much across however many refund calls it takes.
+     */
     public static long feeRefundFor(long refundPaise) {
         return feeFor(refundPaise);
+    }
+
+    /**
+     * Fee reversed by ONE refund call of {@code refundPaise} when
+     * {@code refundedBeforePaise} was already refunded: the increase
+     * in the cumulative fee refund. Cumulative-aware, so split refunds
+     * reverse the same total fee as one refund of the same sum.
+     * Pricing each slice on its own (feeRefundFor(slice)) over-reverses
+     * at rounding boundaries — two 25-paise refunds would reverse
+     * 1 + 1 = 2 paise against a 1-paise fee on 50 — stranding a
+     * 1-paise merchant-payable residual the settlement net (0) can
+     * never pay out (audit LF-006).
+     */
+    public static long feeRefundForSlice(long refundedBeforePaise, long refundPaise) {
+        checkAmount(refundedBeforePaise);
+        checkAmount(refundPaise);
+        return feeRefundFor(refundedBeforePaise + refundPaise)
+            - feeRefundFor(refundedBeforePaise);
     }
 
     /** Net amount payable to the merchant for a capture. */

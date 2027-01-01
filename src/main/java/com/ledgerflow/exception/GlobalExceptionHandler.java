@@ -7,9 +7,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import com.ledgerflow.service.AuditService;
@@ -109,6 +112,35 @@ public class GlobalExceptionHandler {
         }
         return body(HttpStatus.INTERNAL_SERVER_ERROR,
             "An unexpected error occurred. Please try again later.", req);
+    }
+
+    /**
+     * LF-010: malformed client input is a 400, not a 500. A bogus enum
+     * filter ({@code GET /payments?status=BOGUS}), a garbage UUID in a
+     * path/query value, or an unparseable number all surface as
+     * MethodArgumentTypeMismatchException; a malformed JSON body as
+     * HttpMessageNotReadableException; a missing required parameter as
+     * MissingServletRequestParameterException. Messages name the
+     * parameter only — the rejected value is never echoed back.
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, Object>> handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex, WebRequest req) {
+        return body(HttpStatus.BAD_REQUEST,
+            "Invalid value for parameter '" + ex.getName() + "'", req);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> handleUnreadableBody(
+            HttpMessageNotReadableException ex, WebRequest req) {
+        return body(HttpStatus.BAD_REQUEST, "Malformed request body", req);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<Map<String, Object>> handleMissingParameter(
+            MissingServletRequestParameterException ex, WebRequest req) {
+        return body(HttpStatus.BAD_REQUEST,
+            "Missing required parameter '" + ex.getParameterName() + "'", req);
     }
 
     /** Wrong HTTP method on a known path: 405, not the catch-all 500. */

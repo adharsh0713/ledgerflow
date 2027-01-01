@@ -197,6 +197,39 @@ class GlobalExceptionHandlerTest {
         }
     }
 
+    @Test
+    void bogusEnumFilterIs400Not500() {
+        // LF-010: GET /payments?status=BOGUS used to hit the catch-all.
+        var ex = new org.springframework.web.method.annotation
+            .MethodArgumentTypeMismatchException("BOGUS",
+                com.ledgerflow.domain.PaymentStatus.class, "status", null,
+                new IllegalArgumentException("No enum constant"));
+        ResponseEntity<Map<String, Object>> res = handler.handleTypeMismatch(ex, request());
+        assertEquals(HttpStatus.BAD_REQUEST, res.getStatusCode());
+        assertFalse(res.getBody().get("message").toString().contains("BOGUS"),
+            "rejected value must not be echoed");
+        assertCorrelationId(res);
+    }
+
+    @Test
+    void malformedJsonBodyIs400Not500() {
+        var ex = new org.springframework.http.converter.HttpMessageNotReadableException(
+            "JSON parse error", new RuntimeException("bad json"),
+            new org.springframework.mock.http.MockHttpInputMessage(new byte[0]));
+        ResponseEntity<Map<String, Object>> res = handler.handleUnreadableBody(ex, request());
+        assertEquals(HttpStatus.BAD_REQUEST, res.getStatusCode());
+        assertCorrelationId(res);
+    }
+
+    @Test
+    void missingRequiredParameterIs400Not500() {
+        var ex = new org.springframework.web.bind.MissingServletRequestParameterException(
+            "merchantId", "UUID");
+        ResponseEntity<Map<String, Object>> res = handler.handleMissingParameter(ex, request());
+        assertEquals(HttpStatus.BAD_REQUEST, res.getStatusCode());
+        assertCorrelationId(res);
+    }
+
     private void assertCorrelationId(ResponseEntity<Map<String, Object>> res) {
         Object id = res.getBody().get("correlationId");
         assertNotNull(id, "error body must carry a correlationId");

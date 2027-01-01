@@ -116,7 +116,49 @@ public class TenantAdminService {
     @Transactional
     public TenantResponse createTenant(String slug, String name, String timezone,
                                        String contactEmail) {
+        requireWorkspaceCreationAllowed();
         return createTenantInternal(slug, name, timezone, contactEmail, false, null);
+    }
+
+    /**
+     * LF-001: a sandbox-issued session must not escape the demo bounds
+     * by minting a persistent real workspace (and becoming its
+     * TENANT_OWNER). The sandbox operator's only membership is in a
+     * sandbox tenant, so creation is rejected when the caller holds a
+     * sandbox membership and no ACTIVE membership in a real tenant.
+     * Merchant-scoped API credentials can never create workspaces.
+     * Callers with no principal are internal system paths (fixtures,
+     * platform provisioning) and are unaffected; the HTTP endpoint
+     * always carries an authenticated principal. Memberships are read
+     * from the database, not the principal snapshot, so a stale
+     * session cannot smuggle a since-revoked real membership.
+     */
+    private void requireWorkspaceCreationAllowed() {
+        var principal = TenantContextResolver.currentPrincipal();
+        if (principal == null) return;
+        if (principal.isApiCredential()) {
+            throw ApiException.forbidden(
+                "API credentials cannot create workspaces");
+        }
+        if (principal.getPlatformRoles().contains("PLATFORM_ADMIN")) return;
+        if (principal.getUserId() == null) return;
+        boolean hasSandboxMembership = false;
+        boolean hasRealMembership = false;
+        for (TenantMembership membership
+                : membershipRepository.findByUserId(principal.getUserId())) {
+            Tenant tenant = tenantRepository.findById(membership.getTenantId())
+                .orElse(null);
+            if (tenant == null) continue;
+            if (tenant.isSandbox()) {
+                hasSandboxMembership = true;
+            } else if ("ACTIVE".equals(membership.getStatus())) {
+                hasRealMembership = true;
+            }
+        }
+        if (hasSandboxMembership && !hasRealMembership) {
+            throw ApiException.forbidden(
+                "Demo sandbox sessions cannot create workspaces");
+        }
     }
 
     /**

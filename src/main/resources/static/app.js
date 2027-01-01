@@ -132,7 +132,9 @@
     MERCHANT_VIEWER: 'Merchant portal', PLATFORM_ADMIN: 'Platform admin',
     PLATFORM_SUPPORT: 'Platform support', CREDIT: 'Credit, increases payable',
     DEBIT: 'Debit, decreases payable', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low',
-    CRITICAL: 'Critical', SUCCESS: 'Success', DENIED: 'Denied', ALLOWED: 'Allowed'
+    CRITICAL: 'Critical', SUCCESS: 'Success', DENIED: 'Denied', ALLOWED: 'Allowed',
+    PERIOD_END_23_59_59_ASIA_KOLKATA: 'period end 23:59:59 Asia/Kolkata',
+    LEGACY_UTC_PERIOD_END: 'legacy UTC period end'
   };
   function labelFor(value) {
     if (value == null || value === '') return '';
@@ -425,11 +427,15 @@
       credentials: 'same-origin',
       body: options.formData || body
     }).then(function (res) {
-      if (res.status === 401) {
+      if (res.status === 401 && !options.credentialCheck) {
         var err = new Error('Your session ended. Sign in again.');
         err.unauthorized = true;
         throw err;
       }
+      // A 401 from a credential check (wrong TOTP code or password on
+      // MFA verify/disable) is not a dead session: fall through to the
+      // normal error path so the server message shows inline and the
+      // session is retained.
       return res.text().then(function (text) {
         var data = null;
         try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
@@ -982,7 +988,7 @@
     if (hasPerm('reconciliation.read')) tabs.push({ id: 'reconcile', label: 'Reconcile', group: 'Money' });
     if (hasPerm('exceptions.read')) tabs.push({ id: 'exceptions', label: 'Exceptions', group: 'Money' });
     if (hasPerm('refunds.read') || hasPerm('adjustments.propose')) tabs.push({ id: 'approvals', label: 'Approvals', group: 'Govern' });
-    if (hasPerm('members.read') || hasPerm('api_credentials.manage') || hasPerm('plan.read') || hasPerm('tenant.read')) tabs.push({ id: 'admin', label: 'Administration', group: 'Govern' });
+    if (hasPerm('members.read') || hasPerm('api_credentials.manage') || hasPerm('plan.read')) tabs.push({ id: 'admin', label: 'Administration', group: 'Govern' });
     if (hasPerm('reports.read')) tabs.push({ id: 'reports', label: 'Reports', group: 'Govern' });
     if (hasPerm('audit.read')) tabs.push({ id: 'audit', label: 'Audit log', group: 'Govern' });
     if (me && me.platformRoles && me.platformRoles.length) tabs.push({ id: 'platform', label: 'Platform console', group: 'Govern' });
@@ -1202,7 +1208,7 @@
       if (!/^\d{6}$/.test(code)) { showError('Enter the 6 digit code from your authenticator app.'); return; }
       var btn = document.getElementById('mfa-setup-verify');
       setBusy(btn, true, 'Verifying…');
-      api('/auth/mfa/verify', { method: 'POST', json: { code: code } })
+      api('/auth/mfa/verify', { method: 'POST', json: { code: code }, credentialCheck: true })
         .then(function (data) {
           var list = document.getElementById('mfa-setup-codes');
           if (list) list.textContent = (data.recoveryCodes || []).join('\n');
@@ -1224,7 +1230,7 @@
       if (!/^\d{6}$/.test(code)) { fieldError(document.getElementById('mfa-disable-code'), 'Enter the current 6 digit code.'); return; }
       var btn = document.getElementById('mfa-disable-btn');
       setBusy(btn, true, 'Disabling…');
-      api('/auth/mfa/disable', { method: 'POST', json: { password: password, code: code } })
+      api('/auth/mfa/disable', { method: 'POST', json: { password: password, code: code }, credentialCheck: true })
         .then(function () {
           e.target.reset();
           showNote('Two factor authentication is off.', document.getElementById('mfa-status'));
@@ -1516,9 +1522,6 @@
     var actions = '';
     if (p.status === 'CREATED' && hasPerm('payments.authorize')) {
       actions += '<button class="btn btn-secondary btn-sm" type="button" data-act="authorize" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.amountPaise + '">Authorize</button>';
-    }
-    if (p.status === 'CREATED' && hasPerm('payments.void')) {
-      actions += '<button class="btn btn-ghost btn-sm" type="button" data-act="void" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.amountPaise + '">Void</button>';
     }
     if (p.status === 'AUTHORIZED' && hasPerm('payments.capture')) {
       actions += '<button class="btn btn-primary btn-sm" type="button" data-act="capture" data-id="' + p.id + '" data-ref="' + esc(p.merchantReference) + '" data-amount="' + p.amountPaise + '">Capture</button>';
@@ -2090,6 +2093,10 @@
   /* ---------- approvals (maker-checker) ---------- */
 
   sectionLoaders.approvals = function () {
+    // The adjustment merchant select lives here, not only in
+    // Administration: fill it from the merchant list this role can read.
+    fillAdminSelects();
+    fetchMerchants().then(fillAdminSelects);
     loadApprovals();
     var propose = document.getElementById('adjustment-propose-card');
     if (propose) propose.hidden = !hasPerm('adjustments.propose');
@@ -2174,11 +2181,16 @@
     if (!tenantId) return;
     fillAdminSelects();
     fetchMerchants().then(fillAdminSelects);
-    loadMembers(tenantId);
-    loadInvitations(tenantId);
-    loadApiCredentials(tenantId);
-    loadPlan(tenantId);
-    loadTenantSettings(tenantId);
+    ['member-list', 'invitation-list'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = !hasPerm('members.read');
+    });
+    var credList = document.getElementById('credential-list');
+    if (credList) credList.hidden = !hasPerm('api_credentials.manage');
+    if (hasPerm('members.read')) { loadMembers(tenantId); loadInvitations(tenantId); }
+    if (hasPerm('api_credentials.manage')) loadApiCredentials(tenantId);
+    if (hasPerm('plan.read')) loadPlan(tenantId);
+    if (hasPerm('tenant.read')) loadTenantSettings(tenantId);
     var inviteCard = document.getElementById('admin-invite-card');
     if (inviteCard) inviteCard.hidden = !hasPerm('members.invite');
     var credCard = document.getElementById('admin-credentials-card');

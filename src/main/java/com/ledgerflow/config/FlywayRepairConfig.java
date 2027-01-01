@@ -19,11 +19,9 @@ import org.springframework.context.annotation.Configuration;
  * changes only Flyway's schema-history bookkeeping; it does not re-run
  * migration SQL or alter the schema.
  *
- * <p>The default is temporarily {@code true} so the first deploy of
- * this fix realigns the live database without a manual env step; a
- * follow-up change restores the default to {@code false}. Validation
- * staying on is what catches an accidental edit to an applied
- * migration, so repair must not stay on.
+ * <p>Leave the flag unset in normal operation: validation staying on
+ * is what catches an accidental edit to an applied migration. The
+ * live database was realigned on 1 Jan 2027.
  */
 @Configuration
 public class FlywayRepairConfig {
@@ -32,7 +30,7 @@ public class FlywayRepairConfig {
 
     @Bean
     FlywayMigrationStrategy flywayMigrationStrategy(
-            @Value("${LEDGERFLOW_FLYWAY_REPAIR:true}") boolean repair) {
+            @Value("${LEDGERFLOW_FLYWAY_REPAIR:false}") boolean repair) {
         return flyway -> {
             if (repair) {
                 log.warn("LEDGERFLOW_FLYWAY_REPAIR is set: running Flyway repair "

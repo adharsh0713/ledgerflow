@@ -144,12 +144,6 @@ public class GlobalExceptionHandler {
             "Invalid value for parameter '" + ex.getName() + "'", req);
     }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<Map<String, Object>> handleUnreadableBody(
-            HttpMessageNotReadableException ex, WebRequest req) {
-        return body(HttpStatus.BAD_REQUEST, "Malformed request body", req);
-    }
-
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<Map<String, Object>> handleMissingParameter(
             MissingServletRequestParameterException ex, WebRequest req) {

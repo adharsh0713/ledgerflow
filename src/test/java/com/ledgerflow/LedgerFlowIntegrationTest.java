@@ -291,6 +291,9 @@ class LedgerFlowIntegrationTest {
             .filter(e -> e.getType() == ExceptionType.UNMATCHED_INTERNAL)
             .filter(e -> e.getPayment() != null && e.getPayment().getId().equals(paymentId))
             .count();
+    }
+
+    /**
      * Audit LF-002: explicit amountPaise -1 on capture/refund executed
      * the FULL amount (the -1 "omitted" sentinel leaked to clients).
      * It must be a 400 with state unchanged; omitted still means full.

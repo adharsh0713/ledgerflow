@@ -142,7 +142,11 @@ Every write accepts an `Idempotency-Key` header. Scope is
   retry with the same key to receive the stored result.
 - A key whose claim was left IN_PROGRESS by a crash can be reclaimed
   after a 10-minute lease; a rolled-back transaction releases its claim
-  immediately. See `docs/RETRY_POLICY.md` for the retry rules.
+  immediately, so a failed request never poisons its key: fix the cause
+  and retry with the same key (LF-003). Retrying an above-threshold
+  refund with the same key while its approval is pending returns 202
+  with the same approval id. See `docs/RETRY_POLICY.md` for the retry
+  rules.
 
 The request hash is a canonical JSON hash (v2) of all
 business-significant fields, including currency. Requests stored before

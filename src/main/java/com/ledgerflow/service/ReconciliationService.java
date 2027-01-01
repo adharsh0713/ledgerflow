@@ -115,6 +115,12 @@ import java.util.UUID;
  *       {@code suppressedExceptionCount}, never stored. Parse errors are
  *       capped at {@value #MAX_PARSE_ERRORS} with an overflow note, so the
  *       rejection message can no longer grow with the file.</li>
+ *   <li>Cross-file dedupe (LF-009): a payment matched by an earlier
+ *       import is excluded from matching in later files (a duplicate
+ *       statement row for it is flagged AMBIGUOUS_MATCH, never counted
+ *       as a second match) and from the unmatched-internal scan, and a
+ *       payment that already carries an UNMATCHED_INTERNAL exception
+ *       never gets a duplicate, even after the first is resolved.</li>
  *   <li>Bounded unmatched-internal scan: the old code loaded every
  *       captured payment in the tenant. The scan now covers only payments
  *       captured inside the statement's value-date range +/- tolerance
@@ -480,9 +486,24 @@ public class ReconciliationService {
             List<String> refs = batch.stream().map(ParsedRow::paymentRef).distinct().toList();
             List<Payment> candidates = paymentRepository
                 .findByTenantIdAndMerchantReferenceInAndStatusIn(tenantId, refs, MATCHABLE_STATUSES);
+            // LF-009: a payment an earlier import already matched is not
+            // a candidate again — a later statement file must not
+            // re-match it (double-matching can mask a missing settlement
+            // line). One bounded query for the whole batch. Refs whose
+            // only candidate was already matched are remembered so the
+            // duplicate row is flagged as such below instead of looking
+            // like an unknown reference.
+            Set<UUID> alreadyMatchedIds = candidates.isEmpty() ? Set.of()
+                : new HashSet<>(matchRepository.findMatchedPaymentIds(tenantId,
+                    candidates.stream().map(Payment::getId).toList()));
             Map<String, List<Payment>> byRef = new HashMap<>();
+            Set<String> alreadyMatchedRefs = new HashSet<>();
             for (Payment p : candidates) {
-                byRef.computeIfAbsent(p.getMerchantReference(), k -> new ArrayList<>()).add(p);
+                if (alreadyMatchedIds.contains(p.getId())) {
+                    alreadyMatchedRefs.add(p.getMerchantReference());
+                } else {
+                    byRef.computeIfAbsent(p.getMerchantReference(), k -> new ArrayList<>()).add(p);
+                }
             }
 
             long matchStart = System.nanoTime();
@@ -504,6 +525,16 @@ public class ReconciliationService {
                 StatementMatcher.Decision decision = StatementMatcher.match(
                     byRef.getOrDefault(row.paymentRef(), List.of()),
                     row.amountPaise(), row.valueDate(), dateToleranceDays);
+                if (decision.outcome() == StatementMatcher.Outcome.UNMATCHED_EXTERNAL
+                        && alreadyMatchedRefs.contains(row.paymentRef())) {
+                    // LF-009: the payment exists but an earlier import
+                    // already matched it. Flag the duplicate statement
+                    // row (same treatment as a within-file duplicate);
+                    // never count it as a second match.
+                    decision = new StatementMatcher.Decision(StatementMatcher.Outcome.AMBIGUOUS, null,
+                        "Payment already matched by an earlier statement row or import; "
+                            + "duplicate statement row not re-matched");
+                }
                 // One payment must not be matched by two different statement rows.
                 if (decision.outcome() == StatementMatcher.Outcome.MATCHED
                         && decision.payment() != null
@@ -578,11 +609,24 @@ public class ReconciliationService {
             long scanStart = System.nanoTime();
             List<Payment> candidates = paymentRepository.findUnmatchedCandidates(
                 tenantId, UNMATCHED_STATUSES, from, to);
+            // LF-009: never raise UNMATCHED_INTERNAL for a payment an
+            // earlier import already matched, nor a second one for a
+            // payment that already carries such an exception (resolving
+            // it must not make the next import re-raise a duplicate).
+            // Two bounded queries for the whole scan.
+            Set<UUID> alreadyMatchedIds = candidates.isEmpty() ? Set.of()
+                : new HashSet<>(matchRepository.findMatchedPaymentIds(tenantId,
+                    candidates.stream().map(Payment::getId).toList()));
+            Set<UUID> alreadyFlaggedIds = candidates.isEmpty() ? Set.of()
+                : new HashSet<>(exceptionRepository.findPaymentIdsWithUnmatchedInternal(tenantId,
+                    candidates.stream().map(Payment::getId).toList()));
             int exceptionCount = rec.getExceptionCount();
             int suppressed = rec.getSuppressedExceptionCount();
             List<ReconciliationException> exceptions = new ArrayList<>();
             for (Payment payment : candidates) {
                 if (importedRefs.contains(payment.getMerchantReference())) continue;
+                if (alreadyMatchedIds.contains(payment.getId())) continue;
+                if (alreadyFlaggedIds.contains(payment.getId())) continue;
                 if (exceptionCount < MAX_EXCEPTIONS_PER_IMPORT) {
                     ReconciliationException ex = new ReconciliationException();
                     ex.setTenantId(tenantId);

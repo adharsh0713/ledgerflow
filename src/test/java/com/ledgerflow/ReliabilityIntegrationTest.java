@@ -604,4 +604,77 @@ class ReliabilityIntegrationTest {
         assertEquals(600_000, replayed.body().refundedPaise());
         assertEquals(journalsBefore, journalCount(), "replay posts nothing");
     }
+
+    // ------------------------------------------------- LF-003 regression
+    /**
+     * LF-003: a failed request must not poison its idempotency key.
+     * Capture before authorize fails 409; after authorizing, the same
+     * key + body must execute (previously 409 IDEMPOTENCY_IN_PROGRESS
+     * until the 10-minute lease expired).
+     */
+    @Test
+    void failedCaptureDoesNotPoisonIdempotencyKey() {
+        UUID m = merchantId();
+        PaymentResponse p = paymentService.createPayment(
+            new CreatePaymentRequest(m, "REL-LF003-1", 10_000, "INR"), "k-lf003-create").body();
+
+        assertThrows(IllegalStateException.class, () ->
+            paymentService.capture(p.id(), new PaymentActionRequest(null, false), "k-lf003-cap").body(),
+            "capture before authorize is an invalid transition");
+
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "k-lf003-auth").body();
+        PaymentResponse captured = paymentService.capture(
+            p.id(), new PaymentActionRequest(null, false), "k-lf003-cap").body();
+        assertEquals("CAPTURED", captured.status(),
+            "retry with the same key after a failure must execute, not 409 IN_PROGRESS");
+    }
+
+    /**
+     * LF-003: a key from a failed request reused with a different body
+     * is a fresh claim, not IDEMPOTENCY_MISMATCH.
+     */
+    @Test
+    void failedKeyReusedWithDifferentBodyIsNotMismatch() {
+        UUID m = merchantId();
+        PaymentResponse p = paymentService.createPayment(
+            new CreatePaymentRequest(m, "REL-LF003-2", 10_000, "INR"), "k-lf003b-create").body();
+
+        assertThrows(IllegalStateException.class, () ->
+            paymentService.capture(p.id(), new PaymentActionRequest(10_000L, false), "k-lf003b-cap").body());
+
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "k-lf003b-auth").body();
+        PaymentResponse captured = paymentService.capture(
+            p.id(), new PaymentActionRequest(5_000L, false), "k-lf003b-cap").body();
+        assertEquals("CAPTURED", captured.status());
+        assertEquals(5_000, captured.capturedPaise(),
+            "the failed claim was released, so the new body executes");
+    }
+
+    /**
+     * LF-003: retrying an above-threshold refund with the same key
+     * returns 202 with the SAME approval id (previously 409
+     * IDEMPOTENCY_IN_PROGRESS), and creates no second approval.
+     */
+    @Test
+    void aboveThresholdRefundRetrySameKeyReturns202SameApproval() {
+        UUID m = merchantId();
+        PaymentResponse p = capturedPayment(m, "REL-LF003-3", 1_000_000);
+        String key = "k-lf003-big-ref-" + p.id();
+
+        ApiException first = assertThrows(ApiException.class, () ->
+            paymentService.refund(p.id(), new PaymentActionRequest(600_000L, false), key).body());
+        assertEquals(HttpStatus.ACCEPTED, first.getStatus());
+
+        ApiException retry = assertThrows(ApiException.class, () ->
+            paymentService.refund(p.id(), new PaymentActionRequest(600_000L, false), key).body());
+        assertEquals(HttpStatus.ACCEPTED, retry.getStatus(),
+            "same-key retry of a pending approval refund is 202, not 409");
+        assertEquals(first.getMessage(), retry.getMessage(),
+            "the retry names the same approval id");
+
+        Integer approvals = jdbc.queryForObject(
+            "SELECT count(*) FROM refund_approvals WHERE payment_id = ? AND status = 'PENDING'",
+            Integer.class, p.id());
+        assertEquals(1, approvals, "exactly one pending approval exists");
+    }
 }

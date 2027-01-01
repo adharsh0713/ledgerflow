@@ -43,4 +43,18 @@ public interface ReconciliationExceptionRepository
      *  (Unmatched-internal exceptions are only created in the completion step,
      *  so a mid-import failure never leaves any behind.) */
     void deleteByStatementLineStatementImportId(UUID importId);
+
+    /**
+     * LF-009: ids of the given payments that already carry an
+     * UNMATCHED_INTERNAL exception (any status — resolving one must not
+     * make the next import raise a duplicate). One bounded query per
+     * completion scan.
+     */
+    @Query("select distinct e.payment.id from ReconciliationException e "
+         + "where e.tenantId = :tenantId "
+         + "and e.type = com.ledgerflow.domain.ExceptionType.UNMATCHED_INTERNAL "
+         + "and e.payment.id in :paymentIds")
+    java.util.List<UUID> findPaymentIdsWithUnmatchedInternal(
+            @Param("tenantId") UUID tenantId,
+            @Param("paymentIds") java.util.Collection<UUID> paymentIds);
 }

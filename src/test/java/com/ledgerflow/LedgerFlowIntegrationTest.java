@@ -9,7 +9,10 @@ import com.ledgerflow.dto.Dtos.SettlementResponse;
 import com.ledgerflow.domain.PaymentStatus;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.JournalEntryRepository;
+import com.ledgerflow.domain.ExceptionType;
 import com.ledgerflow.repository.PaymentRepository;
+import com.ledgerflow.repository.ReconciliationExceptionRepository;
+import com.ledgerflow.repository.ReconciliationMatchRepository;
 import com.ledgerflow.service.LedgerService;
 import com.ledgerflow.service.MerchantService;
 import com.ledgerflow.service.PaymentService;
@@ -72,6 +75,8 @@ class LedgerFlowIntegrationTest {
     @Autowired LedgerService ledgerService;
     @Autowired JournalEntryRepository journalEntryRepository;
     @Autowired PaymentRepository paymentRepository;
+    @Autowired ReconciliationMatchRepository matchRepository;
+    @Autowired ReconciliationExceptionRepository exceptionRepository;
 
     private UUID merchantId() {
         return merchantService.create(new CreateMerchantRequest(
@@ -175,12 +180,23 @@ class LedgerFlowIntegrationTest {
         capturedPayment(m, "PAY-008", 25_000);
         // The import also raises one UNMATCHED_INTERNAL exception per
         // captured payment from *earlier* tests that is absent from this
-        // file, so the expected total depends on test order. Count those
-        // before importing and add the 1 amount-mismatch from this file.
-        long otherCaptured = paymentRepository.findAll().stream()
+        // file — except payments an earlier import already matched or
+        // already flagged (LF-009 dedupe) — so the expected total
+        // depends on test order. Count those before importing and add
+        // the 1 amount-mismatch from this file.
+        var otherIds = paymentRepository.findAll().stream()
             .filter(p -> p.getStatus() == PaymentStatus.CAPTURED
                 || p.getStatus() == PaymentStatus.PARTIALLY_REFUNDED)
             .filter(p -> !List.of("PAY-007", "PAY-008").contains(p.getMerchantReference()))
+            .map(p -> p.getId())
+            .toList();
+        var tenantId = com.ledgerflow.security.TenantContextHolder.DEFAULT_TENANT_ID;
+        var alreadyMatched = otherIds.isEmpty() ? List.of()
+            : matchRepository.findMatchedPaymentIds(tenantId, otherIds);
+        var alreadyFlagged = otherIds.isEmpty() ? List.of()
+            : exceptionRepository.findPaymentIdsWithUnmatchedInternal(tenantId, otherIds);
+        long otherCaptured = otherIds.stream()
+            .filter(id -> !alreadyMatched.contains(id) && !alreadyFlagged.contains(id))
             .count();
         String today = LocalDate.now().toString();
         byte[] csv = ("statement_ref,payment_ref,amount_paise,currency,value_date\n"
@@ -209,6 +225,72 @@ class LedgerFlowIntegrationTest {
         byte[] csv = ("statement_ref,payment_ref,amount_paise,currency,value_date\n"
             + "STMT-1,PAY-010,not-a-number,INR,2026-12-03\n").getBytes(StandardCharsets.UTF_8);
         assertThrows(Exception.class, () -> reconciliationService.importStatement(csv, "bad.csv", "operator"));
+    }
+
+    /**
+     * LF-009: a later, different statement file must not re-match a
+     * payment an earlier import already matched, must not raise
+     * UNMATCHED_INTERNAL for it when it is absent, and must not raise a
+     * duplicate UNMATCHED_INTERNAL for a payment already flagged.
+     */
+    @Test
+    void laterFileDoesNotRematchOrDuplicateUnmatchedInternal() {
+        UUID m = merchantId();
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String mainRef = "PAY-XFILE-" + suffix;
+        String absentRef = "PAY-XABSENT-" + suffix;
+        PaymentResponse main = capturedPayment(m, mainRef, 10_000);
+        PaymentResponse absent = capturedPayment(m, absentRef, 7_000);
+        String today = LocalDate.now().toString();
+        String header = "statement_ref,payment_ref,amount_paise,currency,value_date\n";
+
+        // File 1 matches the main payment; the absent payment is flagged
+        // UNMATCHED_INTERNAL once.
+        var first = reconciliationService.importStatement(
+            (header + "STMT-X1-" + suffix + "," + mainRef + ",10000,INR," + today + "\n")
+                .getBytes(StandardCharsets.UTF_8), "stmt-x1.csv", "operator");
+        assertEquals(1, first.matchedCount());
+        assertEquals(1, matchCountFor(main.id()));
+        assertEquals(1, unmatchedInternalCountFor(absent.id()),
+            "absent captured payment flagged once");
+        assertEquals(0, unmatchedInternalCountFor(main.id()));
+
+        // File 2 (different file) names the same payment again: no
+        // re-match, the duplicate row is flagged, and no duplicate
+        // UNMATCHED_INTERNAL appears for either payment.
+        var second = reconciliationService.importStatement(
+            (header + "STMT-X2-" + suffix + "," + mainRef + ",10000,INR," + today + "\n")
+                .getBytes(StandardCharsets.UTF_8), "stmt-x2.csv", "operator");
+        assertEquals(0, second.matchedCount(),
+            "an already-matched payment is never matched a second time");
+        assertEquals(1, matchCountFor(main.id()), "still exactly one match row");
+        assertEquals(0, unmatchedInternalCountFor(main.id()));
+        assertEquals(1, unmatchedInternalCountFor(absent.id()),
+            "no duplicate UNMATCHED_INTERNAL on the second import");
+
+        // File 3 does not name the main payment at all: being absent
+        // from a later file must not flag an already-matched payment.
+        reconciliationService.importStatement(
+            (header + "STMT-X3-" + suffix + ",PAY-UNKNOWN-" + suffix + ",100,INR," + today + "\n")
+                .getBytes(StandardCharsets.UTF_8), "stmt-x3.csv", "operator");
+        assertEquals(1, matchCountFor(main.id()));
+        assertEquals(0, unmatchedInternalCountFor(main.id()),
+            "already-matched payment absent from a later file is not flagged");
+        assertEquals(1, unmatchedInternalCountFor(absent.id()),
+            "already-flagged payment is not flagged again");
+    }
+
+    private long matchCountFor(UUID paymentId) {
+        return matchRepository.findAll().stream()
+            .filter(match -> match.getPayment().getId().equals(paymentId))
+            .count();
+    }
+
+    private long unmatchedInternalCountFor(UUID paymentId) {
+        return exceptionRepository.findAll().stream()
+            .filter(e -> e.getType() == ExceptionType.UNMATCHED_INTERNAL)
+            .filter(e -> e.getPayment() != null && e.getPayment().getId().equals(paymentId))
+            .count();
     }
 
     /**

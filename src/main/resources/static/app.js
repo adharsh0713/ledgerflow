@@ -131,7 +131,8 @@
     RECONCILIATION_OPERATOR: 'Reconciliation operator', AUDITOR: 'Auditor',
     MERCHANT_VIEWER: 'Merchant portal', PLATFORM_ADMIN: 'Platform admin',
     PLATFORM_SUPPORT: 'Platform support', CREDIT: 'Credit, increases payable',
-    DEBIT: 'Debit, decreases payable', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low',
+    DEBIT: 'Debit, decreases payable', CREDIT_MERCHANT: 'Credit, increases payable',
+    DEBIT_MERCHANT: 'Debit, decreases payable', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low',
     CRITICAL: 'Critical', SUCCESS: 'Success', DENIED: 'Denied', ALLOWED: 'Allowed',
     PERIOD_END_23_59_59_ASIA_KOLKATA: 'period end 23:59:59 Asia/Kolkata',
     LEGACY_UTC_PERIOD_END: 'legacy UTC period end'

@@ -50,6 +50,20 @@ public class GlobalExceptionHandler {
         return body(ex.getStatus(), ex.getMessage(), ex.getCode(), req);
     }
 
+    /**
+     * An unreadable request body is a 400, not a 500: malformed JSON,
+     * and — since strict integer coercion (JacksonConfig, audit
+     * LF-005) — a float or string where an integer-paise amount
+     * belongs. The framework message (which names the field and the
+     * offending value) is not returned.
+     */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> handleUnreadableBody(
+            org.springframework.http.converter.HttpMessageNotReadableException ex, WebRequest req) {
+        return body(HttpStatus.BAD_REQUEST,
+            "Malformed request body: amounts must be integer paise", req);
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, Object>> handleValidation(
             MethodArgumentNotValidException ex, WebRequest req) {

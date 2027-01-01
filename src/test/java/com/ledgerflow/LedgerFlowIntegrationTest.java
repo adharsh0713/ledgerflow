@@ -7,6 +7,7 @@ import com.ledgerflow.dto.Dtos.PaymentActionRequest;
 import com.ledgerflow.dto.Dtos.PaymentResponse;
 import com.ledgerflow.dto.Dtos.SettlementResponse;
 import com.ledgerflow.domain.PaymentStatus;
+import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.JournalEntryRepository;
 import com.ledgerflow.repository.PaymentRepository;
 import com.ledgerflow.service.LedgerService;
@@ -208,5 +209,90 @@ class LedgerFlowIntegrationTest {
         byte[] csv = ("statement_ref,payment_ref,amount_paise,currency,value_date\n"
             + "STMT-1,PAY-010,not-a-number,INR,2026-12-03\n").getBytes(StandardCharsets.UTF_8);
         assertThrows(Exception.class, () -> reconciliationService.importStatement(csv, "bad.csv", "operator"));
+    }
+
+    /**
+     * Audit LF-002: explicit amountPaise -1 on capture/refund executed
+     * the FULL amount (the -1 "omitted" sentinel leaked to clients).
+     * It must be a 400 with state unchanged; omitted still means full.
+     */
+    @Test
+    void negativeCaptureAndRefundAmountsAreRejectedWithStateUnchanged() {
+        UUID m = merchantId();
+        PaymentResponse p = paymentService.createPayment(
+            new CreatePaymentRequest(m, "PAY-NEG-1", 10_000, "INR"), "k-neg-create").body();
+        paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "k-neg-auth").body();
+
+        ApiException captureEx = assertThrows(ApiException.class, () ->
+            paymentService.capture(p.id(), new PaymentActionRequest(-1L, false), "k-neg-cap"));
+        assertEquals(400, captureEx.getStatus().value());
+        PaymentResponse afterCapture = paymentService.getPayment(p.id());
+        assertEquals("AUTHORIZED", afterCapture.status());
+        assertEquals(0, afterCapture.capturedPaise());
+
+        paymentService.capture(p.id(), new PaymentActionRequest(null, false), "k-neg-cap-full").body();
+        ApiException refundEx = assertThrows(ApiException.class, () ->
+            paymentService.refund(p.id(), new PaymentActionRequest(-1L, false), "k-neg-ref"));
+        assertEquals(400, refundEx.getStatus().value());
+        assertThrows(ApiException.class, () ->
+            paymentService.refund(p.id(), new PaymentActionRequest(-2L, false), "k-neg-ref2"));
+        PaymentResponse afterRefund = paymentService.getPayment(p.id());
+        assertEquals("CAPTURED", afterRefund.status());
+        assertEquals(0, afterRefund.refundedPaise());
+        assertEquals(9_800, afterRefund.netPayablePaise());
+    }
+
+    /**
+     * Audit LF-006: capture 50 (fee 1, net 49), refund 25 + 25. The
+     * per-slice fee reversal stranded a 1-paise merchant-payable
+     * residual while settlement net was 0. Payable must be exactly 0.
+     */
+    @Test
+    void splitFullRefundLeavesMerchantPayableExactlyZero() {
+        UUID m = merchantId();
+        PaymentResponse p = capturedPayment(m, "PAY-SPLIT-1", 50);
+        assertEquals(1, p.feePaise());
+        assertEquals(49, p.netPayablePaise());
+        paymentService.refund(p.id(), new PaymentActionRequest(25L, false), "k-split-ref1").body();
+        PaymentResponse done = paymentService.refund(
+            p.id(), new PaymentActionRequest(25L, false), "k-split-ref2").body();
+        assertEquals("REFUNDED", done.status());
+        assertEquals(50, done.refundedPaise());
+        assertEquals(0, done.netPayablePaise());
+        assertEquals(0, ledgerService.merchantLedger(m).merchantPayableBalancePaise(),
+            "ledger payable must reach exactly 0 after a split full refund");
+        assertTrue(ledgerService.findUnbalancedEntryRefs().isEmpty());
+    }
+
+    /**
+     * Audit LF-007: a simulated decline returned 422 but the FAILED
+     * status was rolled back, leaving the payment CREATED and
+     * re-authorizable. FAILED must persist (terminal): a fresh
+     * authorize conflicts, and a same-key retry replays the 422.
+     */
+    @Test
+    void failedAuthorisationPersistsFailedAndRetryConflicts() {
+        UUID m = merchantId();
+        PaymentResponse p = paymentService.createPayment(
+            new CreatePaymentRequest(m, "PAY-FAIL-1", 8_000, "INR"), "k-fail-create").body();
+
+        ApiException ex = assertThrows(ApiException.class, () ->
+            paymentService.authorize(p.id(), new PaymentActionRequest(null, true), "k-fail-auth"));
+        assertEquals(422, ex.getStatus().value());
+        assertEquals("FAILED", paymentService.getPayment(p.id()).status(),
+            "declined authorisation must persist FAILED, not roll back to CREATED");
+
+        // Same key + same body replays the stored 422 outcome.
+        var replay = paymentService.authorize(
+            p.id(), new PaymentActionRequest(null, true), "k-fail-auth");
+        assertEquals(422, replay.httpStatus());
+        assertEquals("FAILED", replay.body().status());
+
+        // A fresh authorize attempt on terminal FAILED conflicts (409
+        // via the invalid-transition mapping).
+        IllegalStateException retry = assertThrows(IllegalStateException.class, () ->
+            paymentService.authorize(p.id(), new PaymentActionRequest(null, false), "k-fail-retry"));
+        assertTrue(retry.getMessage().startsWith("Invalid payment transition"));
+        assertEquals("FAILED", paymentService.getPayment(p.id()).status());
     }
 }

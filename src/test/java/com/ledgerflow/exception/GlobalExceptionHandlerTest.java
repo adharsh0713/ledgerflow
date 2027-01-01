@@ -197,6 +197,20 @@ class GlobalExceptionHandlerTest {
         }
     }
 
+    @Test
+    void unreadableBodyIs400Not500() {
+        // Audit LF-005: strict integer coercion rejects float/string
+        // amounts during deserialization; that must surface as 400.
+        var ex = new org.springframework.http.converter.HttpMessageNotReadableException(
+            "JSON parse error: amountPaise 100.5");
+        ResponseEntity<Map<String, Object>> res = handler.handleUnreadableBody(ex, request());
+        assertEquals(HttpStatus.BAD_REQUEST, res.getStatusCode());
+        assertEquals(400, res.getBody().get("status"));
+        assertFalse(res.getBody().get("message").toString().contains("100.5"),
+            "framework detail must not leak into the message");
+        assertCorrelationId(res);
+    }
+
     private void assertCorrelationId(ResponseEntity<Map<String, Object>> res) {
         Object id = res.getBody().get("correlationId");
         assertNotNull(id, "error body must carry a correlationId");

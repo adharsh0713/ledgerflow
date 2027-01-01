@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 class IdempotencyServiceTest {
 
     private final IdempotencyService service =
-        new IdempotencyService(null, new ObjectMapper(), Clock.systemUTC());
+        new IdempotencyService(null, new ObjectMapper(), Clock.systemUTC(), null);
 
     @Test
     void sameBodyHashesTheSame() {

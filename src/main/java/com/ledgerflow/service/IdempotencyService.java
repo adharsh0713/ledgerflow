@@ -11,8 +11,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -73,12 +76,18 @@ public class IdempotencyService {
     private final IdempotencyRecordRepository repository;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    /** Runs the rollback release in a genuinely new transaction (LF-003). */
+    private final TransactionTemplate txNew;
 
     public IdempotencyService(IdempotencyRecordRepository repository, ObjectMapper objectMapper,
-                              Clock clock) {
+                              Clock clock, PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.txNew = transactionManager == null ? null : new TransactionTemplate(transactionManager);
+        if (this.txNew != null) {
+            this.txNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        }
     }
 
     /** Current tenant for idempotency scoping (SAAS §9.6). */
@@ -288,17 +297,32 @@ public class IdempotencyService {
      * update of the claim row. On commit nothing is released: the row is
      * COMPLETED by then. A process crash never runs this hook, which is
      * exactly what the lease ({@link #CLAIM_LEASE}) is for.
+     *
+     * <p>LF-003: the release MUST run in a new transaction started
+     * explicitly via {@link #txNew}. The previous implementation called
+     * the {@code @Transactional(REQUIRES_NEW)} {@link #release} method by
+     * self-invocation from the after-completion hook, which bypasses the
+     * Spring proxy: the delete joined the already-rolled-back
+     * transaction (whose resources are still bound while
+     * after-completion hooks run) and never committed, so a failed
+     * request poisoned its key until the lease expired and an
+     * above-threshold refund retry got 409 instead of 202.
      */
     public void releaseOnRollback(String key, String scope, String operation,
                                   String canonicalHash, String legacyHash) {
         if (key == null || key.isBlank()) return;
         if (!TransactionSynchronizationManager.isActualTransactionActive()) return;
+        // Capture the tenant now: the hook runs after the business
+        // transaction completes, and the claim belongs to this tenant
+        // whatever the holder says by then.
+        java.util.UUID tenantId = currentTenantId();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
                 if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
                     try {
-                        release(key, scope, operation, canonicalHash, legacyHash);
+                        releaseInNewTransaction(tenantId, key, scope, operation,
+                            canonicalHash, legacyHash);
                     } catch (RuntimeException e) {
                         log.warn("Failed to release rolled-back idempotency claim key={} "
                             + "operation={}; the lease will reclaim it: {}",
@@ -313,9 +337,40 @@ public class IdempotencyService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void release(String key, String scope, String operation,
                         String canonicalHash, String legacyHash) {
+        doRelease(currentTenantId(), key, scope, operation, canonicalHash, legacyHash);
+    }
+
+    /**
+     * The rollback-hook release: suspends whatever transaction resources
+     * are still bound and deletes the claim in a fresh transaction that
+     * actually commits. The tenant holder is pinned to the claim's
+     * tenant for the connection checkout (RLS) and restored after.
+     */
+    private void releaseInNewTransaction(java.util.UUID tenantId, String key, String scope,
+                                         String operation, String canonicalHash,
+                                         String legacyHash) {
+        if (txNew == null) {
+            doRelease(tenantId, key, scope, operation, canonicalHash, legacyHash);
+            return;
+        }
+        java.util.UUID previous = TenantContextHolder.getRaw();
+        TenantContextHolder.set(tenantId);
+        try {
+            txNew.execute(status -> {
+                doRelease(tenantId, key, scope, operation, canonicalHash, legacyHash);
+                return null;
+            });
+        } finally {
+            if (previous == null) TenantContextHolder.clear();
+            else TenantContextHolder.set(previous);
+        }
+    }
+
+    private void doRelease(java.util.UUID tenantId, String key, String scope, String operation,
+                           String canonicalHash, String legacyHash) {
         if (key == null || key.isBlank()) return;
         repository.findByTenantIdAndIdempotencyKeyAndMerchantIdAndOperation(
-                currentTenantId(), key, scope, operation)
+                tenantId, key, scope, operation)
             .ifPresent(record -> {
                 if (!"IN_PROGRESS".equals(record.getStatus())) return;
                 String expectedHash = record.getHashVersion() == 1 ? legacyHash : canonicalHash;

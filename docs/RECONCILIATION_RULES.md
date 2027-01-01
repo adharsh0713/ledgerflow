@@ -80,7 +80,8 @@ Outcomes:
 | No internal payment with that reference | UNMATCHED_EXTERNAL exception (MEDIUM) |
 | More than one internal payment with that reference | AMBIGUOUS_MATCH exception (HIGH), never auto-matched |
 | A payment already matched by an earlier row in this file | AMBIGUOUS_MATCH |
-| Captured payment absent from the statement | UNMATCHED_INTERNAL exception (LOW) |
+| A payment already matched by an earlier import (LF-009) | AMBIGUOUS_MATCH — never re-matched by a later file |
+| Captured payment absent from the statement | UNMATCHED_INTERNAL exception (LOW) — unless already matched by an earlier import or already carrying an UNMATCHED_INTERNAL exception (LF-009: no duplicates, even after resolution) |
 
 **Only unambiguous records are auto-matched.** A questionable match
 becomes an exception for a human operator.

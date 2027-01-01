@@ -256,4 +256,92 @@ class SandboxIntegrationTest {
                 + " expires_at = now() - interval '1 hour' WHERE id = ?",
                 TenantContextHolder.DEFAULT_TENANT_ID));
     }
+
+    @Test
+    void sandboxSessionCannotCreateRealWorkspace() throws Exception {
+        // LF-001: the sandbox visitor used to mint a persistent real
+        // tenant and become TENANT_OWNER, escaping the demo bounds.
+        SandboxSession s = createSandbox("198.51.100.10");
+        String slug = "escape-" + UUID.randomUUID().toString().substring(0, 8);
+        mockMvc.perform(post("/api/v1/tenants").cookie(s.cookie())
+                .header("X-CSRF-Token", s.csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"slug\":\"" + slug + "\",\"name\":\"Escape\"}"))
+            .andExpect(status().isForbidden());
+        assertTrue(tenantRepository.findBySlug(slug).isEmpty(),
+            "no persistent workspace may be created from a sandbox session");
+    }
+
+    @Test
+    void deniedMakerCheckerActionPersistsAuditRow() throws Exception {
+        // LF-004: self-approve is 403 AND leaves a DENIED audit row
+        // (it used to roll back with the caller's transaction).
+        SandboxSession s = createSandbox("198.51.100.11");
+        MvcResult merchants = mockMvc.perform(get("/api/v1/merchants").cookie(s.cookie()))
+            .andExpect(status().isOk()).andReturn();
+        String merchantId = com.jayway.jsonpath.JsonPath.read(
+            merchants.getResponse().getContentAsString(), "$.content[0].id");
+        MvcResult proposed = mockMvc.perform(post("/api/v1/adjustments").cookie(s.cookie())
+                .header("X-CSRF-Token", s.csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"merchantId\":\"" + merchantId
+                    + "\",\"amountPaise\":1000,\"direction\":\"CREDIT_MERCHANT\""
+                    + ",\"reason\":\"audit regression\"}"))
+            .andExpect(status().isCreated()).andReturn();
+        String adjustmentId = com.jayway.jsonpath.JsonPath.read(
+            proposed.getResponse().getContentAsString(), "$.id");
+        mockMvc.perform(post("/api/v1/adjustments/" + adjustmentId + "/approve")
+                .cookie(s.cookie())
+                .header("X-CSRF-Token", s.csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"self approve\"}"))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/tenants/" + s.tenantId()
+                + "/audit-events?action=ADJUSTMENT_APPROVED&size=50").cookie(s.cookie()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.content[?(@.outcome == 'DENIED')]").isNotEmpty());
+    }
+
+    @Test
+    void secureCookieAndHstsOnHttpsRequest() throws Exception {
+        // LF-008: behind the TLS-terminating proxy the session cookie
+        // carries Secure and responses carry HSTS.
+        MvcResult result = mockMvc.perform(post("/api/v1/demo/sandbox")
+                .secure(true)
+                .header("X-Forwarded-For", "198.51.100.12")
+                .header("X-Forwarded-Proto", "https"))
+            .andExpect(status().isOk()).andReturn();
+        String setCookie = result.getResponse().getHeader("Set-Cookie");
+        assertTrue(setCookie != null && setCookie.contains("Secure"),
+            "session cookie must be Secure on HTTPS, got: " + setCookie);
+        String hsts = result.getResponse().getHeader("Strict-Transport-Security");
+        assertTrue(hsts != null && hsts.contains("max-age="),
+            "HSTS header must be present on HTTPS, got: " + hsts);
+    }
+
+    @Test
+    void malformedInputIs400Not500() throws Exception {
+        // LF-010: bogus enum filter, garbage UUID and malformed JSON
+        // are client errors; unknown adjustment merchant is a 404.
+        SandboxSession s = createSandbox("198.51.100.13");
+        mockMvc.perform(get("/api/v1/payments?status=BOGUS").cookie(s.cookie()))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/reconciliation/exceptions?status=BOGUS")
+                .cookie(s.cookie()))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/payments/not-a-uuid").cookie(s.cookie()))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/merchants").cookie(s.cookie())
+                .header("X-CSRF-Token", s.csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{not json"))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/adjustments").cookie(s.cookie())
+                .header("X-CSRF-Token", s.csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"merchantId\":\"" + UUID.randomUUID()
+                    + "\",\"amountPaise\":1000,\"direction\":\"CREDIT_MERCHANT\""
+                    + ",\"reason\":\"unknown merchant\"}"))
+            .andExpect(status().isNotFound());
+    }
 }

@@ -232,7 +232,7 @@ public class AuthService {
             "Login for " + user.getUsername(), session.getCurrentTenantId(),
             "SUCCESS", null, null);
         return new LoginResult(new LoginResponse(me, rawCsrf, session.getCurrentTenantId()),
-            rawSession, rawCsrf, req.isSecure());
+            rawSession, rawCsrf, isSecureRequest(req));
     }
 
     /**
@@ -254,6 +254,29 @@ public class AuthService {
         session.setCsrfTokenHash(IdempotencyService.sha256Hex(rawCsrf));
         sessionRepository.save(session);
         return rawCsrf;
+    }
+
+    /**
+     * LF-008: whether the session cookie must carry {@code Secure}.
+     * Behind the TLS-terminating proxy {@code req.isSecure()} is false
+     * unless forwarded headers are trusted (application.yml sets
+     * {@code server.forward-headers-strategy: framework}), so the
+     * forwarded proto is also honoured directly, and any non-localhost
+     * host forces Secure — the cookie must never travel over plain
+     * HTTP on a downgrade. Localhost stays non-Secure so local HTTP
+     * development keeps working.
+     */
+    public static boolean isSecureRequest(HttpServletRequest req) {
+        if (req.isSecure()) return true;
+        String forwardedProto = req.getHeader("X-Forwarded-Proto");
+        if (forwardedProto != null
+                && "https".equalsIgnoreCase(forwardedProto.split(",")[0].trim())) {
+            return true;
+        }
+        String host = req.getServerName();
+        return host != null && !host.equalsIgnoreCase("localhost")
+            && !host.equals("127.0.0.1") && !host.equals("::1")
+            && !host.equals("[::1]");
     }
 
     /** Build the Set-Cookie header value for a fresh session. */

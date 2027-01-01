@@ -435,4 +435,36 @@ class AuthServiceTest {
         s.forgotPassword("operator@ledgerflow.demo");
         org.mockito.Mockito.verify(resets).save(any());
     }
+
+    @Test
+    void secureCookieBehindTlsTerminatingProxy() {
+        // LF-008: proxy terminates TLS, so isSecure() is false but
+        // X-Forwarded-Proto says https — cookie must still be Secure.
+        var req = new org.springframework.mock.web.MockHttpServletRequest();
+        req.setSecure(false);
+        req.addHeader("X-Forwarded-Proto", "https");
+        req.setServerName("ledgerflow.antideploy.app");
+        assertTrue(AuthService.isSecureRequest(req));
+        assertTrue(AuthService.sessionCookie("tok", true, false).toString()
+            .contains("Secure"));
+    }
+
+    @Test
+    void secureCookieForNonLocalhostEvenWithoutForwardedProto() {
+        var req = new org.springframework.mock.web.MockHttpServletRequest();
+        req.setSecure(false);
+        req.setServerName("ledgerflow.antideploy.app");
+        assertTrue(AuthService.isSecureRequest(req),
+            "non-localhost hosts always get a Secure session cookie");
+    }
+
+    @Test
+    void localhostHttpDevelopmentStaysNonSecure() {
+        var req = new org.springframework.mock.web.MockHttpServletRequest();
+        req.setSecure(false);
+        req.setServerName("localhost");
+        assertFalse(AuthService.isSecureRequest(req));
+        assertFalse(AuthService.sessionCookie("tok", false, false).toString()
+            .contains("Secure"));
+    }
 }

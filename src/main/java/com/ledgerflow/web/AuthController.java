@@ -89,7 +89,7 @@ public class AuthController {
     @PostMapping("/auth/logout")
     public ResponseEntity<Void> logout(HttpServletRequest httpReq) {
         authService.logoutCurrent(httpReq);
-        boolean secure = httpReq.isSecure();
+        boolean secure = AuthService.isSecureRequest(httpReq);
         return ResponseEntity.ok()
             .header(HttpHeaders.SET_COOKIE,
                 AuthService.sessionCookie("", secure, true).toString())

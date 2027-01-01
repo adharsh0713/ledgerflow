@@ -56,6 +56,13 @@ public class SecurityConfig {
             CsrfCheckFilter csrfCheckFilter,
             BasicAuthFailureAuditEntryPoint basicAuthFailureAuditEntryPoint) throws Exception {
         http
+            // LF-008: explicit HSTS (1 year, subdomains). The header
+            // writer only emits it on secure requests, which the
+            // forwarded-headers strategy now reports correctly behind
+            // the TLS-terminating proxy.
+            .headers(h -> h.httpStrictTransportSecurity(hsts -> hsts
+                .includeSubDomains(true)
+                .maxAgeInSeconds(31_536_000)))
             .cors(c -> c.configurationSource(corsConfigurationSource()))
             .csrf(AbstractHttpConfigurer::disable) // custom CsrfCheckFilter for cookie sessions
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

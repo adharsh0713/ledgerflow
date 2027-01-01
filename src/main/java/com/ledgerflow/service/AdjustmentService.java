@@ -7,6 +7,7 @@ import com.ledgerflow.dto.AuthDtos.RefundApprovalView;
 import com.ledgerflow.dto.Dtos.PaymentResponse;
 import com.ledgerflow.exception.ApiException;
 import com.ledgerflow.repository.FinancialAdjustmentRepository;
+import com.ledgerflow.repository.MerchantRepository;
 import com.ledgerflow.repository.PaymentRepository;
 import com.ledgerflow.repository.RefundApprovalRepository;
 import com.ledgerflow.security.AuthorizationService;
@@ -44,6 +45,8 @@ public class AdjustmentService {
     private final TenantContextResolver resolver;
     private final AuthorizationService authz;
     private final AuditService auditService;
+    private final DeniedAttemptRecorder deniedRecorder;
+    private final MerchantRepository merchantRepository;
     private final IdempotencyService idempotencyService;
 
     public AdjustmentService(RefundApprovalRepository refundApprovalRepository,
@@ -54,6 +57,8 @@ public class AdjustmentService {
                              TenantContextResolver resolver,
                              AuthorizationService authz,
                              AuditService auditService,
+                             DeniedAttemptRecorder deniedRecorder,
+                             MerchantRepository merchantRepository,
                              IdempotencyService idempotencyService) {
         this.refundApprovalRepository = refundApprovalRepository;
         this.adjustmentRepository = adjustmentRepository;
@@ -63,6 +68,8 @@ public class AdjustmentService {
         this.resolver = resolver;
         this.authz = authz;
         this.auditService = auditService;
+        this.deniedRecorder = deniedRecorder;
+        this.merchantRepository = merchantRepository;
         this.idempotencyService = idempotencyService;
     }
 
@@ -90,8 +97,8 @@ public class AdjustmentService {
         var principal = TenantContextResolver.currentPrincipal();
         if (principal != null && principal.getUserId() != null
                 && principal.getUserId().equals(approval.getRequestedBy())) {
-            auditService.logDenied("REFUND_APPROVED", "RefundApproval", approvalId.toString(),
-                "A user cannot approve their own refund request");
+            recordDenied("REFUND_APPROVED", "RefundApproval", approvalId.toString(),
+                "A user cannot approve their own refund request", tenantId);
             throw ApiException.forbidden("You cannot approve your own refund request");
         }
         approval.setStatus("APPROVED");
@@ -132,6 +139,8 @@ public class AdjustmentService {
         var principal = TenantContextResolver.currentPrincipal();
         if (principal != null && principal.getUserId() != null
                 && principal.getUserId().equals(approval.getRequestedBy())) {
+            recordDenied("REFUND_REJECTED", "RefundApproval", approvalId.toString(),
+                "A user cannot reject their own refund request", tenantId);
             throw ApiException.forbidden("You cannot reject your own refund request");
         }
         approval.setStatus("REJECTED");
@@ -155,6 +164,11 @@ public class AdjustmentService {
         if (!"CREDIT_MERCHANT".equals(direction) && !"DEBIT_MERCHANT".equals(direction)) {
             throw ApiException.badRequest("direction must be CREDIT_MERCHANT or DEBIT_MERCHANT");
         }
+        // LF-010: an unknown (or foreign-tenant) merchantId used to
+        // reach the FK at flush and surface as a 500. Tenant-scoped
+        // lookup makes it a clean 404, indistinguishable from missing.
+        merchantRepository.findByTenantIdAndId(tenantId, merchantId)
+            .orElseThrow(() -> ApiException.notFound("Merchant"));
         var principal = TenantContextResolver.currentPrincipal();
         FinancialAdjustment adjustment = new FinancialAdjustment();
         adjustment.setTenantId(tenantId);
@@ -193,8 +207,9 @@ public class AdjustmentService {
         var principal = TenantContextResolver.currentPrincipal();
         if (principal != null && principal.getUserId() != null
                 && principal.getUserId().equals(adjustment.getProposedBy())) {
-            auditService.logDenied("ADJUSTMENT_APPROVED", "FinancialAdjustment",
-                adjustmentId.toString(), "A user cannot approve their own adjustment");
+            recordDenied("ADJUSTMENT_APPROVED", "FinancialAdjustment",
+                adjustmentId.toString(), "A user cannot approve their own adjustment",
+                tenantId);
             throw ApiException.forbidden("You cannot approve your own adjustment");
         }
         adjustment.setStatus("APPROVED");
@@ -228,6 +243,9 @@ public class AdjustmentService {
         var principal = TenantContextResolver.currentPrincipal();
         if (principal != null && principal.getUserId() != null
                 && principal.getUserId().equals(adjustment.getProposedBy())) {
+            recordDenied("ADJUSTMENT_REJECTED", "FinancialAdjustment",
+                adjustmentId.toString(), "A user cannot reject their own adjustment",
+                tenantId);
             throw ApiException.forbidden("You cannot reject your own adjustment");
         }
         adjustment.setStatus("REJECTED");
@@ -238,6 +256,21 @@ public class AdjustmentService {
             adjustmentId.toString(), "Adjustment rejected: " + reason,
             tenantId, "SUCCESS", null, null);
         return toView(adjustment);
+    }
+
+    /**
+     * LF-004: DENIED rows must survive the rollback that follows the
+     * forbidden throw, so they are written by DeniedAttemptRecorder in
+     * a REQUIRES_NEW transaction. Auditing a denial must never break
+     * the denial itself, hence the catch.
+     */
+    private void recordDenied(String action, String entityType, String entityId,
+                              String reason, UUID tenantId) {
+        try {
+            deniedRecorder.recordDenied(action, entityType, entityId, reason, tenantId);
+        } catch (RuntimeException ignored) {
+            // The 403 still stands even if the audit write fails.
+        }
     }
 
     private AdjustmentView toView(FinancialAdjustment a) {

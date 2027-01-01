@@ -2,6 +2,7 @@ package com.ledgerflow.dto;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
@@ -34,7 +35,7 @@ public final class AuthDtos {
     public record ResetPasswordRequest(@NotBlank String token,
                                        @NotBlank @Size(min = 8, max = 128) String newPassword) {}
 
-    public record SwitchWorkspaceRequest(@NotBlank UUID tenantId) {}
+    public record SwitchWorkspaceRequest(@NotNull UUID tenantId) {}
 
     public record SessionView(UUID id, Instant createdAt, Instant expiresAt,
                               Instant lastSeenAt, boolean current, String userAgent) {}
@@ -70,9 +71,9 @@ public final class AuthDtos {
 
     public record UpdateMemberRequest(String role, String status) {}
 
-    public record AssignMerchantRequest(@NotBlank UUID membershipId) {}
+    public record AssignMerchantRequest(@NotNull UUID membershipId) {}
 
-    public record ApiCredentialRequest(@NotBlank UUID merchantId,
+    public record ApiCredentialRequest(@NotNull UUID merchantId,
                                        @NotBlank @Size(max = 200) String name,
                                        String scopes) {}
 
@@ -100,7 +101,7 @@ public final class AuthDtos {
     public record RefundApprovalView(UUID id, UUID paymentId, UUID merchantId, long amountPaise,
                                      String requestedByEmail, String status, Instant createdAt) {}
 
-    public record AdjustmentRequest(@NotBlank UUID merchantId, long amountPaise,
+    public record AdjustmentRequest(@NotNull UUID merchantId, long amountPaise,
                                     @NotBlank String direction,
                                     @NotBlank @Size(max = 1000) String reason) {}
 

@@ -202,7 +202,8 @@ class GlobalExceptionHandlerTest {
         // Audit LF-005: strict integer coercion rejects float/string
         // amounts during deserialization; that must surface as 400.
         var ex = new org.springframework.http.converter.HttpMessageNotReadableException(
-            "JSON parse error: amountPaise 100.5");
+            "JSON parse error: amountPaise 100.5",
+            (org.springframework.http.HttpInputMessage) null);
         ResponseEntity<Map<String, Object>> res = handler.handleUnreadableBody(ex, request());
         assertEquals(HttpStatus.BAD_REQUEST, res.getStatusCode());
         assertEquals(400, res.getBody().get("status"));

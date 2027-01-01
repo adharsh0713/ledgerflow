@@ -1,5 +1,11 @@
 server:
   port: ${PORT:8080}
+  # LF-008: the deployment sits behind a TLS-terminating proxy, so
+  # trust X-Forwarded-Proto/Host (ForwardedHeaderFilter). Without
+  # this req.isSecure() is false on HTTPS requests: the session
+  # cookie lost its Secure flag and Spring Security never emitted
+  # Strict-Transport-Security.
+  forward-headers-strategy: framework
 
 spring:
   application:

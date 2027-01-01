@@ -248,7 +248,17 @@ public class PaymentService {
     }
 
     // ------------------------------------------------------------ authorize
-    @Transactional
+    // noRollbackFor: a simulated decline is a business OUTCOME, not a
+    // failed transaction — the FAILED status, the failed attempt, the
+    // audit row and the completed idempotency result must COMMIT, and
+    // only then does the caller see the 422 (audit LF-007: throwing
+    // ApiException from a plain @Transactional rolled all of it back,
+    // leaving the payment CREATED and re-authorizable). Every other
+    // ApiException path in this method (forbidden, not found, claim
+    // mismatch) is thrown before any mutation, so committing their
+    // empty transaction changes nothing; invalid transitions throw
+    // IllegalStateException and still roll back.
+    @Transactional(noRollbackFor = ApiException.class)
     public CommandResult<PaymentResponse> authorize(UUID id, PaymentActionRequest req, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.PAYMENTS_AUTHORIZE);
@@ -271,7 +281,17 @@ public class PaymentService {
             recordAttempt(payment, AttemptType.AUTHORIZATION, AttemptStatus.FAILED,
                 payment.getAmountPaise(), "Simulated processor declined the authorisation");
             payment.setStatus(PaymentStatus.FAILED);
-            paymentRepository.save(payment);
+            payment = paymentRepository.save(payment);
+            // Complete the idempotency claim with the 422 outcome so a
+            // same-key retry replays it instead of finding the key
+            // stuck IN_PROGRESS; a fresh authorize hits the terminal
+            // FAILED state and conflicts (409).
+            idempotencyService.complete(idempotencyKey, id.toString(),
+                "AUTHORIZE", canonical, legacy, toResponse(payment),
+                HttpStatus.UNPROCESSABLE_ENTITY.value());
+            auditService.logRich("PAYMENT_AUTHORIZATION_FAILED", "Payment", id.toString(),
+                "Authorisation declined for " + Money.format(payment.getAmountPaise()),
+                tenantId, "FAILED", "PROCESSOR_DECLINED", null);
             throw ApiException.unprocessable("Simulated processor declined the authorisation");
         }
         payment.setStatus(PaymentStatus.AUTHORIZED);
@@ -291,6 +311,14 @@ public class PaymentService {
     public CommandResult<PaymentResponse> capture(UUID id, PaymentActionRequest req, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.PAYMENTS_CAPTURE);
+        // LF-002: an explicitly sent non-positive amount is a client
+        // error (400), never the internal -1 "amount omitted" sentinel.
+        // Checked before the idempotency claim so the key is not spent
+        // on a request that never executed. The DTO @Min(1) rejects it
+        // at the API boundary; this guards direct service callers too.
+        if (req != null && req.amountPaise() != null && req.amountPaise() < 1) {
+            throw ApiException.badRequest("amountPaise must be positive when present");
+        }
         long amount = req != null && req.amountPaise() != null ? req.amountPaise() : -1;
         String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(
             "paymentId", id.toString(),
@@ -369,6 +397,14 @@ public class PaymentService {
     public CommandResult<PaymentResponse> refund(UUID id, PaymentActionRequest req, String idempotencyKey) {
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.REFUNDS_REQUEST);
+        // LF-002: an explicitly sent non-positive amount is a client
+        // error (400), never the internal -1 "amount omitted" sentinel.
+        // Checked before the idempotency claim so the key is not spent
+        // on a request that never executed. The DTO @Min(1) rejects it
+        // at the API boundary; this guards direct service callers too.
+        if (req != null && req.amountPaise() != null && req.amountPaise() < 1) {
+            throw ApiException.badRequest("amountPaise must be positive when present");
+        }
         long amount = req != null && req.amountPaise() != null ? req.amountPaise() : -1;
         String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(
             "paymentId", id.toString(),
@@ -493,7 +529,10 @@ public class PaymentService {
                 refundAmount, "Simulated processor failed the refund");
             throw ApiException.unprocessable("Simulated processor failed the refund");
         }
-        long feeRefund = Money.feeRefundFor(refundAmount);
+        // LF-006: cumulative-aware slice, so split refunds reverse
+        // exactly feeRefundFor(total refunded) — the figure settlement
+        // and netPayablePaise use — and payable reaches exactly 0.
+        long feeRefund = Money.feeRefundForSlice(payment.getRefundedPaise(), refundAmount);
         payment.setRefundedPaise(payment.getRefundedPaise() + refundAmount);
         payment.setStatus(payment.getRefundedPaise() == payment.getCapturedPaise()
             ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED);

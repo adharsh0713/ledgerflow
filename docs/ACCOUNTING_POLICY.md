@@ -20,20 +20,22 @@
   might keep the fee — that would be a different, equally valid policy,
   but it must be stated, not assumed.)
 
-## Split-refund rounding (defined policy, Phase 2)
+## Split-refund rounding (cumulative-aware, audit LF-006)
 
-The fee reversal is computed **per refund call** at 2% half-up on that
-call's refund amount — never on the cumulative refunded total. This
-diverges from fee-on-total, and the divergence is the defined policy,
-not a bug: each refund is priced on its own.
+The fee reversal for one refund call is the increase in the
+cumulative fee refund: `feeRefundFor(refundedBefore + refund) -
+feeRefundFor(refundedBefore)` (`Money.feeRefundForSlice`). Split
+refunds therefore reverse exactly the same total fee as one refund of
+the same sum — the figure settlement and net-payable math use.
 
-Worked divergence: two refunds of 25 paise each reverse 1 paise of fee
-each (2 paise total), while `feeFor(50)` = 1 paise. A merchant refunded
-in two 25-paise calls therefore gets 1 paise more fee back than a
-merchant refunded once for 50 paise. The ledger stays balanced either
-way (the reversal entry is built from the per-call figure), and
-`Money.feeRefundFor` is the single implementation of the rule.
-`MoneyTest.splitRefundFeeReversalIsPerCallNotOnTotal` asserts it.
+Worked example: capture 50 paise (fee 1, net payable 49), then refund
+25 + 25. The first call reverses `feeRefundFor(25) - feeRefundFor(0)`
+= 1 paise; the second reverses `feeRefundFor(50) - feeRefundFor(25)`
+= 0. Total reversed = 1 = the original fee, and merchant payable
+reaches exactly 0. (The previous per-call pricing reversed 1 + 1 = 2
+paise and stranded a 1-paise payable residual that settlement, whose
+net was 0, could never pay out.)
+`MoneyTest.splitRefundFeeReversalIsCumulativeAware` asserts it.
 
 ## Worked example — ₹100 payment, ₹2 fee
 

@@ -39,6 +39,7 @@ public final class Dtos {
         String currency) {}
 
     public record PaymentActionRequest(
+        @Min(value = 1, message = "amountPaise must be positive when present")
         @Max(value = Money.MAX_AMOUNT_PAISE,
              message = "amountPaise exceeds the 10,000,000,000 paise single-payment bound")
         Long amountPaise,           // capture/refund amount; null = full amount

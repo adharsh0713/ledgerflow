@@ -296,6 +296,14 @@ batch as `cutoffAt` + `cutoffTimezone` + `cutoffPolicy`. An explicit
 `EXPLICIT_INSTANT`. Batches created before Phase 2 keep
 `cutoffTimezone:"UTC"`, `cutoffPolicy:"LEGACY_UTC_PERIOD_END"`.
 
+Sweep semantics (LF-014): eligibility is bounded by the cutoff
+(periodEnd 23:59:59 Asia/Kolkata, or explicit cutoffAt), not by
+periodStart. A batch therefore sweeps every unsettled captured
+payment up to the cutoff, including payments captured before
+periodStart that no earlier batch settled; periodStart/periodEnd
+label the batch and key duplicate detection. No payment is ever
+allocated to two batches.
+
 Replaying a settlement creation with the same key returns the ORIGINAL
 batch (201), not a 409, with no second allocation. A second creation for
 the same merchant and period with a different key is a 409.
@@ -411,10 +419,28 @@ Definitions:
   a merchant-scoped caller receives 0 because they hold no
   `reconciliation.read` (same restriction as the import list/detail).
 
+## Approvals (maker-checker)
+```bash
+GET  /api/v1/adjustments?status=PENDING        # manual adjustments
+POST /api/v1/adjustments                       # propose (maker)
+POST /api/v1/adjustments/{id}/approve          # checker, not the maker
+POST /api/v1/adjustments/{id}/reject
+GET  /api/v1/refunds/approvals?status=PENDING  # high-value refunds
+POST /api/v1/refunds/approvals/{id}/approve
+POST /api/v1/refunds/approvals/{id}/reject
+```
+A refund above the approval threshold answers **202** with a
+structured body: the standard shape plus `code:"APPROVAL_REQUIRED"`,
+`approvalId`, and `approvalStatus:"PENDING"` — clients must not parse
+the message prose. Self-approval is 403 and is audit-logged as denied.
+Authorize accepts no `amountPaise` (400 if sent): authorisation is
+always for the full payment amount. Statement CSV accepts RFC 4180
+quoting and a UTF-8 BOM header.
+
 ## Audit (Phase 5)
 ```bash
-GET /api/v1/admin/tenants/{tenantId}/audit-events?page=0&size=20  # AUDIT_READ (auditor), paginated, newest first
-GET /api/v1/admin/tenants/{tenantId}/audit-events.csv             # AUDIT_EXPORT (auditor), newest 1,000 rows,
+GET /api/v1/tenants/{tenantId}/audit-events?page=0&size=20  # AUDIT_READ (auditor), paginated, newest first
+GET /api/v1/tenants/{tenantId}/audit-events.csv             # AUDIT_EXPORT (auditor), newest 1,000 rows,
                                                                   # Content-Disposition: attachment, every cell
                                                                   # formula-sanitised (see docs/SECURITY.md)
 # Read-only: neither endpoint can mutate the append-only audit log.

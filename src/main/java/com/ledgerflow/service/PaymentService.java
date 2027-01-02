@@ -260,6 +260,13 @@ public class PaymentService {
     // IllegalStateException and still roll back.
     @Transactional(noRollbackFor = ApiException.class)
     public CommandResult<PaymentResponse> authorize(UUID id, PaymentActionRequest req, String idempotencyKey) {
+        // LF-013: authorisation is always for the full payment amount;
+        // an amountPaise here was silently ignored. Reject it so a
+        // client cannot believe it authorised a partial amount.
+        if (req != null && req.amountPaise() != null) {
+            throw ApiException.badRequest(
+                "amountPaise is not accepted on authorize; authorisation is for the full payment amount");
+        }
         UUID tenantId = tenantId();
         authz.requireWrite(tenantId, Permissions.PAYMENTS_AUTHORIZE);
         String canonical = idempotencyService.canonicalHash(IdempotencyService.fields(
@@ -442,10 +449,12 @@ public class PaymentService {
                     tenantId, id, refundAmount, "PENDING");
             RefundApproval approval = pending.orElseGet(() ->
                 recordRefundApproval(tenantId, payment, refundAmount, idempotencyKey));
-            throw new ApiException(HttpStatus.ACCEPTED,
+            throw ApiException.accepted(
                 "Refund of " + Money.format(refundAmount)
                     + " exceeds the approval threshold and needs an Operations Manager "
-                    + "to approve it (approval " + approval.getId() + ")");
+                    + "to approve it (approval " + approval.getId() + ")",
+                java.util.Map.of("approvalId", approval.getId().toString(),
+                    "approvalStatus", "PENDING"));
         }
         return executeRefundInternal(id, refundAmount, idempotencyKey,
             req != null && Boolean.TRUE.equals(req.simulateFailure()),

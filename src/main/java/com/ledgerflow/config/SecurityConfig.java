@@ -60,9 +60,24 @@ public class SecurityConfig {
             // writer only emits it on secure requests, which the
             // forwarded-headers strategy now reports correctly behind
             // the TLS-terminating proxy.
-            .headers(h -> h.httpStrictTransportSecurity(hsts -> hsts
-                .includeSubDomains(true)
-                .maxAgeInSeconds(31_536_000)))
+            .headers(h -> h
+                .httpStrictTransportSecurity(hsts -> hsts
+                    .includeSubDomains(true)
+                    .maxAgeInSeconds(31_536_000))
+                // LF-011 defence-in-depth headers. Inline script/style
+                // are the pre-paint theme snippet and inline styles;
+                // external origins are limited to Google Fonts.
+                .contentSecurityPolicy(csp -> csp.policyDirectives(
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                    + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                    + "font-src 'self' https://fonts.gstatic.com; "
+                    + "img-src 'self' data:; connect-src 'self'; "
+                    + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; "
+                    + "form-action 'self'"))
+                .referrerPolicy(r -> r.policy(
+                    org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+                .permissionsPolicyHeader(pp -> pp.policy(
+                    "camera=(), microphone=(), geolocation=(), payment=()")))
             .cors(c -> c.configurationSource(corsConfigurationSource()))
             .csrf(AbstractHttpConfigurer::disable) // custom CsrfCheckFilter for cookie sessions
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -70,7 +85,7 @@ public class SecurityConfig {
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers("/", "/index.html", "/login.html", "/console.html",
                     "/app.js", "/theme.js", "/styles.css", "/favicon.ico",
-                    "/og-image.png", "/robots.txt").permitAll()
+                    "/og-image.png", "/robots.txt", "/privacy.html", "/terms.html").permitAll()
                 .requestMatchers("/api/v1/auth/login", "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password").permitAll()
                 // Per-visitor demo sandbox (V10): pre-auth like login.
@@ -99,18 +114,18 @@ public class SecurityConfig {
     }
 
     /**
-     * CORS for the LedgerFlow site and API clients. Wildcard origin with
-     * no credentials, as before: API clients use HTTP Basic (an
-     * Authorization header, not a cookie), and the console is same-origin
-     * so cookie sessions do not need cross-origin credentials. Tighten to
-     * the site's exact origin before any real use.
+     * CORS restricted to the live site origin and local development.
+     * No credentials: the console is same-origin, and non-browser API
+     * clients (HTTP Basic) are unaffected by CORS.
      */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(List.of("*"));
+        config.setAllowedOrigins(List.of("https://ledgerflow.antideploy.app",
+            "http://localhost:8080", "http://127.0.0.1:8080"));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("*"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type",
+            "Idempotency-Key", "X-CSRF-Token", "X-Tenant-Id"));
         config.setAllowCredentials(false);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/v1/**", config);

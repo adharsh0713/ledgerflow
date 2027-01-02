@@ -50,7 +50,12 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Map<String, Object>> handleApi(ApiException ex, WebRequest req) {
-        return body(ex.getStatus(), ex.getMessage(), ex.getCode(), req);
+        ResponseEntity<Map<String, Object>> r =
+            body(ex.getStatus(), ex.getMessage(), ex.getCode(), req);
+        if (!ex.getFields().isEmpty() && r.getBody() != null) {
+            r.getBody().putAll(ex.getFields());
+        }
+        return r;
     }
 
     /**

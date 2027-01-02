@@ -227,6 +227,10 @@ public class ReconciliationService {
     public List<ParsedRow> parseAndValidate(InputStream in) throws IOException {
         BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         String headerLine = reader.readLine();
+        // LF-012: Excel "CSV UTF-8" writes a BOM before the header.
+        if (headerLine != null && headerLine.startsWith("\uFEFF")) {
+            headerLine = headerLine.substring(1);
+        }
         if (headerLine == null || headerLine.isBlank()) {
             throw ApiException.badRequest("Statement file is empty");
         }
@@ -312,8 +316,41 @@ public class ReconciliationService {
         return rows;
     }
 
+    /**
+     * RFC 4180 field split (LF-012): quoted fields may contain commas
+     * and escaped quotes (""), as bank/Excel exports produce. An
+     * unterminated quote yields the fields parsed so far plus the
+     * remainder, so column-count validation reports it clearly.
+     */
     private String[] split(String line) {
-        return line.split(",", -1);
+        java.util.List<String> fields = new java.util.ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (inQuotes) {
+                if (c == '"') {
+                    if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                        cur.append('"');
+                        i++;
+                    } else {
+                        inQuotes = false;
+                    }
+                } else {
+                    cur.append(c);
+                }
+            } else if (c == '"' && cur.toString().isBlank()) {
+                cur.setLength(0);
+                inQuotes = true;
+            } else if (c == ',') {
+                fields.add(cur.toString());
+                cur.setLength(0);
+            } else {
+                cur.append(c);
+            }
+        }
+        fields.add(cur.toString());
+        return fields.toArray(new String[0]);
     }
 
     /** Byte[] entry point kept for existing callers/tests; streams internally. */

@@ -8,15 +8,32 @@ public class ApiException extends RuntimeException {
     /** Stable machine-readable error code, e.g. IDEMPOTENCY_IN_PROGRESS.
      *  Null for errors that predate codes; the handler omits it then. */
     private final String code;
+    /** Structured extra body fields (LF-016: approvalId on 202). */
+    private final java.util.Map<String, Object> fields;
 
     public ApiException(HttpStatus status, String message) {
         this(status, null, message);
     }
 
     public ApiException(HttpStatus status, String code, String message) {
+        this(status, code, message, java.util.Map.of());
+    }
+
+    public ApiException(HttpStatus status, String code, String message,
+            java.util.Map<String, Object> fields) {
         super(message);
         this.status = status;
         this.code = code;
+        this.fields = fields;
+    }
+
+    public java.util.Map<String, Object> getFields() {
+        return fields;
+    }
+
+    /** 202 with structured fields, not prose-only (LF-016). */
+    public static ApiException accepted(String message, java.util.Map<String, Object> fields) {
+        return new ApiException(HttpStatus.ACCEPTED, "APPROVAL_REQUIRED", message, fields);
     }
 
     public HttpStatus getStatus() {
